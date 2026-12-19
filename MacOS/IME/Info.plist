@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh-Hant</string>
+    <string>en</string>
     <key>CFBundleDisplayName</key>
     <string>KeyKey</string>
     <key>CFBundleExecutable</key>
@@ -20,18 +20,24 @@
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.16</string>
+    <key>CFBundleSignature</key>
+    <string>KEYK</string>
     <key>CFBundleVersion</key>
-    <string>1018</string>
+    <string>1019</string>
     <key>InputMethodConnectionName</key>
     <string>KeyKey_1_Connection</string>
     <key>InputMethodServerControllerClass</key>
     <string>KeyKeyInputController</string>
     <key>InputMethodServerDelegateClass</key>
     <string>KeyKeyInputController</string>
-    <key>LSUIElement</key>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSHasLocalizedDisplayName</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
@@ -46,50 +52,14 @@
     <string>com.keithli.inputmethod.KeyKey</string>
     <key>TISIntendedLanguage</key>
     <string>zh-Hant</string>
+    <key>TISParticipatesInTouchBar</key>
+    <false/>
     <key>tsInputMethodCharacterRepertoireKey</key>
     <array>
         <string>Hant</string>
         <string>Hans</string>
     </array>
     <key>tsInputMethodIconFileKey</key>
-    <string>KeyKeyMenuTemplate.pdf</string>
-    <key>ComponentInputModeDict</key>
-    <dict>
-        <key>tsInputModeListKey</key>
-        <dict>
-            <key>com.keithli.inputmethod.KeyKey.Main</key>
-            <dict>
-                <key>TISInputSourceID</key>
-                <string>com.keithli.inputmethod.KeyKey.Main</string>
-                <key>TISIntendedLanguage</key>
-                <string>zh-Hant</string>
-                <key>tsInputModeAlternateMenuIconFileKey</key>
-                <string>KeyKeyMenuTemplate.pdf</string>
-                <key>tsInputModeCharacterRepertoireKey</key>
-                <array>
-                    <string>Hant</string>
-                    <string>Hans</string>
-                </array>
-                <key>tsInputModeDefaultStateKey</key>
-                <true/>
-                <key>tsInputModeIsVisibleKey</key>
-                <true/>
-                <key>tsInputModeKeyEquivalentModifiersKey</key>
-                <integer>4608</integer>
-                <key>tsInputModeMenuIconFileKey</key>
-                <string>KeyKeyMenuTemplate.pdf</string>
-                <key>tsInputModePaletteIconFileKey</key>
-                <string>KeyKeyMenuTemplate.pdf</string>
-                <key>tsInputModePrimaryInScriptKey</key>
-                <true/>
-                <key>tsInputModeScriptKey</key>
-                <string>smTradChinese</string>
-            </dict>
-        </dict>
-        <key>tsVisibleInputModeOrderedArrayKey</key>
-        <array>
-            <string>com.keithli.inputmethod.KeyKey.Main</string>
-        </array>
-    </dict>
+    <string>KeyKeyMenuTemplate.tiff</string>
 </dict>
 </plist>

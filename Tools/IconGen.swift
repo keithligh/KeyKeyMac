@@ -67,6 +67,11 @@ struct IconGenMain {
             fputs("Failed to render KeyKeyMenuTemplate.pdf\n", stderr)
             exit(1)
         }
-        print("[IconGen] Generated exact-pixel K keycap iconset, \(pdfOut.path)\(logoPngOut.map { ", and \($0.path)" } ?? "")")
+        let tiffOut = pdfOut.deletingPathExtension().appendingPathExtension("tiff")
+        guard KeyKeyIconRenderer.renderMenuBarTemplateTIFF(outputURL: tiffOut) else {
+            fputs("Failed to render KeyKeyMenuTemplate.tiff\n", stderr)
+            exit(1)
+        }
+        print("[IconGen] Generated exact-pixel K keycap iconset, \(pdfOut.path), \(tiffOut.path)\(logoPngOut.map { ", and \($0.path)" } ?? "")")
     }
 }

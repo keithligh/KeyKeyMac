@@ -100,7 +100,7 @@ PREFS_SRCS=(
   "$ROOT_DIR/MacOS/Preferences/PreferencesMain.swift"
 )
 
-echo "=== [3/7] Generating KeyKey.icns, KeyKeyMenuTemplate.pdf & docs/assets/keykey-logo.png ==="
+echo "=== [3/7] Generating KeyKey.icns, KeyKeyMenuTemplate.{pdf,tiff} & docs/assets/keykey-logo.png ==="
 swiftc -O -sdk "$SDK_PATH" \
   "$ROOT_DIR/MacOS/Shared/KeyKeyIconRenderer.swift" \
   "$ROOT_DIR/Tools/IconGen.swift" \
@@ -139,6 +139,7 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" \
          "$APP_BUNDLE/Contents/Resources/Databases" \
          "$APP_BUNDLE/Contents/Resources/DataTables" \
+         "$APP_BUNDLE/Contents/Resources/Base.lproj" \
          "$APP_BUNDLE/Contents/Resources/en.lproj" \
          "$APP_BUNDLE/Contents/Resources/zh-Hant.lproj" \
          "$APP_BUNDLE/Contents/Resources/zh-Hans.lproj" \
@@ -147,11 +148,13 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" \
 
 cp "$UNIV_DIR/KeyKey" "$APP_BUNDLE/Contents/MacOS/KeyKey"
 cp "$ROOT_DIR/MacOS/IME/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+cp "$ROOT_DIR/MacOS/IME/Resources/Base.lproj/InfoPlist.strings" "$APP_BUNDLE/Contents/Resources/Base.lproj/"
 cp "$ROOT_DIR/MacOS/IME/Resources/en.lproj/InfoPlist.strings" "$APP_BUNDLE/Contents/Resources/en.lproj/"
 cp "$ROOT_DIR/MacOS/IME/Resources/zh-Hant.lproj/InfoPlist.strings" "$APP_BUNDLE/Contents/Resources/zh-Hant.lproj/"
 cp "$ROOT_DIR/MacOS/IME/Resources/zh-Hans.lproj/InfoPlist.strings" "$APP_BUNDLE/Contents/Resources/zh-Hans.lproj/"
 cp "$BUILD_DIR/KeyKey.icns" "$APP_BUNDLE/Contents/Resources/KeyKey.icns"
 cp "$BUILD_DIR/KeyKeyMenuTemplate.pdf" "$APP_BUNDLE/Contents/Resources/KeyKeyMenuTemplate.pdf"
+cp "$BUILD_DIR/KeyKeyMenuTemplate.tiff" "$APP_BUNDLE/Contents/Resources/KeyKeyMenuTemplate.tiff"
 cp "$ROOT_DIR/Databases/KeyKeyLexicon.klm" "$APP_BUNDLE/Contents/Resources/Databases/KeyKeyLexicon.klm"
 cp "$ROOT_DIR/DataTables/NewYale.cin" "$APP_BUNDLE/Contents/Resources/DataTables/NewYale.cin"
 cp "$ROOT_DIR/DataTables/Relaxhk.cin" "$APP_BUNDLE/Contents/Resources/DataTables/Relaxhk.cin"
@@ -305,8 +308,17 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   fi
 
   (cd "$DIST_DIR" && shasum -a 256 "KeyKeyMac-${VERSION}.pkg" "KeyKeyMac-${VERSION}-Universal.dmg" > SHA256SUMS.txt)
+  rm -rf "$PKG_ROOT" "$PKG_SCRIPTS" "$PKG_RES" "$DMG_STAGE"
   ls -lh "$PKG_OUT" "$DMG_OUT"
   cat "$DIST_DIR/SHA256SUMS.txt"
+fi
+
+if [[ "$INSTALL_USER" -eq 0 ]]; then
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "$LSREGISTER" ]]; then
+    "$LSREGISTER" -u "$PREFS_BUNDLE" >/dev/null 2>&1 || true
+    "$LSREGISTER" -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+  fi
 fi
 
 echo "=== KeyKeyMac Universal Build & Verification COMPLETE ==="

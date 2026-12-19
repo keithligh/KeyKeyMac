@@ -3,14 +3,12 @@ import Carbon.HIToolbox
 import InputMethodKit
 
 // MARK: - Single Source of Truth for Carbon HIToolbox Input Source Discovery & Control
+// Uses the canonical single-source `kTISTypeKeyboardInputMethodWithoutModes` architecture
+// (matching OpenVanilla 1.8.7 and KEYKEY_MAC_PORTING_DOSSIER.md §4 — zero ComponentInputModeDict).
 
 internal enum KeyKeyTISInputSources {
     static var bundleID: String {
         Bundle.main.bundleIdentifier ?? "com.keithli.inputmethod.KeyKey"
-    }
-
-    static var mainModeID: String {
-        bundleID + ".Main"
     }
 
     static func string(_ src: TISInputSource, _ key: CFString) -> String? {
@@ -28,10 +26,26 @@ internal enum KeyKeyTISInputSources {
         return Unmanaged<CFURL>.fromOpaque(raw).takeUnretainedValue() as URL
     }
 
-    static func isParentSource(_ src: TISInputSource) -> Bool {
-        let stype = string(src, kTISPropertyInputSourceType) ?? ""
-        return stype == (kTISTypeKeyboardInputMethodModeEnabled as String)
-            || stype == (kTISTypeKeyboardInputMethodWithoutModes as String)
+    /// Reads both `com.apple.inputsources` (`AppleEnabledThirdPartyInputSources`, macOS 14–27) and
+    /// `com.apple.HIToolbox` (`AppleEnabledInputSources`, macOS 13 & first-party) to check whether
+    /// the single-source `WithoutModes` bundle entry is present in the user's enabled input sources.
+    static func isInEnabledInputSourcePrefs(targetBundleID: String = bundleID) -> Bool {
+        let domains: [(CFString, CFString)] = [
+            ("com.apple.inputsources" as CFString, "AppleEnabledThirdPartyInputSources" as CFString),
+            ("com.apple.HIToolbox" as CFString, "AppleEnabledInputSources" as CFString)
+        ]
+        for (domain, key) in domains {
+            CFPreferencesAppSynchronize(domain)
+            if let raw = CFPreferencesCopyAppValue(key, domain),
+               let entries = raw as? [[String: Any]],
+               entries.contains(where: { entry in
+                   (entry["Bundle ID"] as? String) == targetBundleID
+                       && (entry["Input Mode"] as? String) == nil
+               }) {
+                return true
+            }
+        }
+        return false
     }
 
     static func findSources(
@@ -39,7 +53,6 @@ internal enum KeyKeyTISInputSources {
         includeAllInstalled: Bool = true
     ) -> [TISInputSource] {
         let targetID = bundleID
-        let mainID = mainModeID
         let prefPrefix = preferredBundleURL.map { $0.standardizedFileURL.path + "/" }
         var byKey: [String: (TISInputSource, Bool)] = [:]
         var order: [String] = []
@@ -69,48 +82,28 @@ internal enum KeyKeyTISInputSources {
 
         appendMatches([kTISPropertyBundleID as String: targetID] as CFDictionary)
         appendMatches([kTISPropertyInputSourceID as String: targetID] as CFDictionary)
-        appendMatches([kTISPropertyInputSourceID as String: mainID] as CFDictionary)
         return order.compactMap { byKey[$0] }
             .sorted { $0.1 && !$1.1 }
             .map { $0.0 }
     }
 
-    static func pickSelectableTarget(from sources: [TISInputSource]) -> TISInputSource? {
-        let mainID = mainModeID
+    /// Returns the single selectable `com.keithli.inputmethod.KeyKey` input source
+    /// (`kTISTypeKeyboardInputMethodWithoutModes`, `IsSelectCapable == true`).
+    static func primarySource(preferredBundleURL: URL? = Bundle.main.bundleURL) -> TISInputSource? {
+        let targetID = bundleID
+        let withoutModes = kTISTypeKeyboardInputMethodWithoutModes as String
+        let sources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
         return sources.first(where: {
-            string($0, kTISPropertyInputSourceID) == mainID
+            string($0, kTISPropertyInputSourceID) == targetID
+                && (string($0, kTISPropertyInputSourceType) ?? "") == withoutModes
                 && bool($0, kTISPropertyInputSourceIsSelectCapable)
-                && bool($0, kTISPropertyInputSourceIsEnabled)
         }) ?? sources.first(where: {
-            bool($0, kTISPropertyInputSourceIsSelectCapable)
-                && bool($0, kTISPropertyInputSourceIsEnabled)
-        }) ?? sources.first(where: {
-            string($0, kTISPropertyInputSourceID) == mainID
+            string($0, kTISPropertyInputSourceID) == targetID
                 && bool($0, kTISPropertyInputSourceIsSelectCapable)
         }) ?? sources.first(where: {
             bool($0, kTISPropertyInputSourceIsSelectCapable)
-        })
-    }
-
-    /// Queries ONLY active input menu entries (`includeAllInstalled: false`) per TextInputSources.h.
-    /// Immune to macOS 12+ false-positive `kTISPropertyInputSourceIsEnabled == true` from `tsInputModeDefaultStateKey`.
-    static func activeSelectableTarget(preferredBundleURL: URL? = Bundle.main.bundleURL) -> TISInputSource? {
-        let activeSources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
-        let mainID = mainModeID
-        return activeSources.first(where: {
-            string($0, kTISPropertyInputSourceID) == mainID
-                && bool($0, kTISPropertyInputSourceIsSelectCapable)
-                && bool($0, kTISPropertyInputSourceIsEnabled)
-        }) ?? activeSources.first(where: {
-            bool($0, kTISPropertyInputSourceIsSelectCapable)
-                && bool($0, kTISPropertyInputSourceIsEnabled)
-        })
-    }
-
-    static func isParentActiveInList(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        let activeSources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
-        return activeSources.contains(where: {
-            isParentSource($0) && bool($0, kTISPropertyInputSourceIsEnabled)
+        }) ?? sources.first(where: {
+            string($0, kTISPropertyInputSourceID) == targetID
         })
     }
 
@@ -131,73 +124,64 @@ internal enum KeyKeyTISInputSources {
     }
 
     static func isEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        return activeSelectableTarget(preferredBundleURL: preferredBundleURL) != nil
+        if isSelected() {
+            return true
+        }
+        guard isInEnabledInputSourcePrefs() else {
+            return false
+        }
+        let activeInMenu = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
+            .contains {
+                bool($0, kTISPropertyInputSourceIsSelectCapable)
+                    && bool($0, kTISPropertyInputSourceIsEnabled)
+            }
+        if activeInMenu {
+            return true
+        }
+        if let primary = primarySource(preferredBundleURL: preferredBundleURL) {
+            return bool(primary, kTISPropertyInputSourceIsSelectCapable)
+                && bool(primary, kTISPropertyInputSourceIsEnabled)
+        }
+        return false
     }
 
     @discardableResult
     static func selectIfEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        guard let target = activeSelectableTarget(preferredBundleURL: preferredBundleURL) else {
+        guard isEnabled(preferredBundleURL: preferredBundleURL),
+              let primary = primarySource(preferredBundleURL: preferredBundleURL),
+              bool(primary, kTISPropertyInputSourceIsSelectCapable) else {
             return false
         }
-        return TISSelectInputSource(target) == noErr
+        return TISSelectInputSource(primary) == noErr
     }
 
-    /// Requests enabling the selectable child mode (`com.keithli.inputmethod.KeyKey.Main`) whenever it is
-    /// absent from the user's active input menu (`includeAllInstalled: false`). Never skips the child mode
-    /// based on `tsInputModeDefaultStateKey` `IsEnabled == true` from `includeAllInstalled: true`.
-    static func requestEnableMainMode(preferredBundleURL: URL? = Bundle.main.bundleURL) -> String {
-        if isEnabled(preferredBundleURL: preferredBundleURL) {
-            return "already_enabled"
+    /// Registers the single-source `WithoutModes` bundle and requests enablement via
+    /// `TISEnableInputSource` on `com.keithli.inputmethod.KeyKey` (matching OpenVanilla 1.8.7).
+    /// Never invokes `TISDisableInputSource` here (macOS 27 `cfprefsd` System Policy denies
+    /// third-party writes to `com.apple.inputsources`, and any existing `WithoutModes` entry in
+    /// `AppleEnabledThirdPartyInputSources` is already valid).
+    static func registerAndRequestEnable(
+        preferredBundleURL: URL = Bundle.main.bundleURL
+    ) -> (regStatus: OSStatus, summary: String) {
+        let regStatus = TISRegisterInputSource(preferredBundleURL as CFURL)
+        let activeInMenu = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
+            .contains {
+                bool($0, kTISPropertyInputSourceIsSelectCapable)
+                    && bool($0, kTISPropertyInputSourceIsEnabled)
+            }
+        if isSelected() || (isInEnabledInputSourcePrefs() && activeInMenu) {
+            return (regStatus, "already_enabled")
         }
 
-        let modeType = kTISTypeKeyboardInputMode as String
-        let installed = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
-        let installedMode = installed.first(where: {
-            string($0, kTISPropertyInputSourceID) == mainModeID
-                && (string($0, kTISPropertyInputSourceType) ?? "") == modeType
-                && bool($0, kTISPropertyInputSourceIsEnableCapable)
-        }) ?? installed.first(where: {
-            (string($0, kTISPropertyInputSourceType) ?? "") == modeType
-                && bool($0, kTISPropertyInputSourceIsEnableCapable)
-        })
-        let installedParent = installed.first(where: {
-            isParentSource($0) && bool($0, kTISPropertyInputSourceIsEnableCapable)
-        })
-
-        let summary: String
-        if let mode = installedMode {
-            let tid = string(mode, kTISPropertyInputSourceID) ?? mainModeID
-            let st = TISEnableInputSource(mode)
-            if st != noErr, let parent = installedParent {
-                let pSt = TISEnableInputSource(parent)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-                let refreshed = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
-                let refreshedMode = refreshed.first(where: {
-                    string($0, kTISPropertyInputSourceID) == tid
-                        && bool($0, kTISPropertyInputSourceIsEnableCapable)
-                }) ?? mode
-                let mSt = TISEnableInputSource(refreshedMode)
-                summary = "requested_parent(\(pSt))+mode(\(tid))=\(mSt == noErr ? "ok" : "err(\(mSt))")"
-            } else {
-                summary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
-            }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            if isEnabled(preferredBundleURL: preferredBundleURL),
-               !isParentActiveInList(preferredBundleURL: preferredBundleURL),
-               let parent = installedParent {
-                _ = TISEnableInputSource(parent)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            }
-        } else if let parent = installedParent {
-            let tid = string(parent, kTISPropertyInputSourceID) ?? bundleID
-            let st = TISEnableInputSource(parent)
-            summary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-        } else {
-            summary = "no_enable_capable_source"
+        guard let primary = primarySource(preferredBundleURL: preferredBundleURL),
+              bool(primary, kTISPropertyInputSourceIsEnableCapable) else {
+            return (regStatus, "no_enable_capable_source")
         }
 
-        return summary
+        let tid = string(primary, kTISPropertyInputSourceID) ?? bundleID
+        let st = TISEnableInputSource(primary)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        return (regStatus, "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")")
     }
 }
 

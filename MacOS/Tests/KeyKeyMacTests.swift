@@ -355,6 +355,15 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let pdfHeader = String(data: pdfData.prefix(5), encoding: .ascii) ?? ""
         expect(pdfOk && pdfData.count > 200 && pdfHeader == "%PDF-", "S12: Menu bar template PDF renders valid vector PDF (\(pdfData.count) bytes)")
 
+        let tiffURL = URL(fileURLWithPath: tempUser).appendingPathComponent("MenuTemplateTest.tiff")
+        let tiffOk = KeyKeyIconRenderer.renderMenuBarTemplateTIFF(outputURL: tiffURL)
+        let tiffData = (try? Data(contentsOf: tiffURL)) ?? Data()
+        let tiffReps = NSBitmapImageRep.imageReps(with: tiffData).compactMap { $0 as? NSBitmapImageRep }
+        let repDims = Set(tiffReps.map { "\($0.pixelsWide)x\($0.pixelsHigh)" })
+        let all16pt = tiffReps.allSatisfy { abs($0.size.width - 16.0) < 0.01 && abs($0.size.height - 16.0) < 0.01 }
+        expect(tiffOk && tiffReps.count == 2 && repDims == ["16x16", "32x32"] && all16pt,
+               "S12: Menu bar template TIFF renders 2-rep HiDPI LZW (16x16 @ 72 DPI + 32x32 @ 144 DPI, \(tiffData.count) bytes)")
+
         func plistContainsForbiddenBrand(_ value: Any) -> Bool {
             if let s = value as? String {
                 return s.contains("奇摩") || s.localizedCaseInsensitiveContains("yahoo")
@@ -379,26 +388,35 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             let plistURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Info.plist")
             if let plistData = try? Data(contentsOf: plistURL),
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
+                expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
+                expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
+                expect((plistObj["CFBundleVersion"] as? String) == "1019", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1019 for LaunchServices cache invalidation")
+                expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
+                expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
                 expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
                 expect((plistObj["LSUIElement"] as? Bool) == true, "S12: KeyKey.app Info.plist uses LSUIElement = true (allows NSPanel Floating Bar)")
                 expect(plistObj["LSBackgroundOnly"] == nil, "S12: KeyKey.app Info.plist omits LSBackgroundOnly (would prohibit NSPanel windows)")
-                expect((plistObj["TISIconIsTemplate"] as? Bool) == true, "S12: KeyKey.app Info.plist marks menu bar icon as monochrome template")
-                expect((plistObj["CFBundleVersion"] as? String) == "1018", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1018 for LaunchServices cache invalidation")
                 expect((plistObj["TICapsLockLanguageSwitchCapable"] as? Bool) == true, "S12: KeyKey.app Info.plist declares TICapsLockLanguageSwitchCapable = true")
-                if let modeDict = plistObj["ComponentInputModeDict"] as? [String: Any],
-                   let modeList = modeDict["tsInputModeListKey"] as? [String: Any],
-                   let mainMode = modeList["com.keithli.inputmethod.KeyKey.Main"] as? [String: Any] {
-                    expect((mainMode["TISInputSourceID"] as? String) == "com.keithli.inputmethod.KeyKey.Main"
-                        && (mainMode["tsInputModeScriptKey"] as? String) == "smTradChinese"
-                        && (mainMode["tsInputModeMenuIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf"
-                        && (mainMode["tsInputModeAlternateMenuIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf"
-                        && (mainMode["tsInputModePaletteIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf",
-                           "S12: ComponentInputModeDict declares complete Main mode metadata and menu/alternate/palette icons")
-                } else {
-                    expect(false, "S12: KeyKey.app Info.plist declares ComponentInputModeDict Main mode dictionary")
-                }
+                expect((plistObj["TISIconIsTemplate"] as? Bool) == true, "S12: KeyKey.app Info.plist marks menu bar icon as monochrome template")
+                expect((plistObj["TISParticipatesInTouchBar"] as? Bool) == false, "S12: KeyKey.app Info.plist sets TISParticipatesInTouchBar = false")
+                expect(plistObj["ComponentInputModeDict"] == nil,
+                       "S12: KeyKey.app Info.plist omits ComponentInputModeDict (canonical single-source WithoutModes schema)")
+                expect((plistObj["tsInputMethodIconFileKey"] as? String) == "KeyKeyMenuTemplate.tiff",
+                       "S12: KeyKey.app Info.plist declares tsInputMethodIconFileKey = KeyKeyMenuTemplate.tiff")
                 expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
                 expect(!plistContainsForbiddenBrand(plistObj), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
+
+                // Verify bundled HiDPI KeyKeyMenuTemplate.tiff resource
+                let bundledTiffURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/KeyKeyMenuTemplate.tiff")
+                if let bTiffData = try? Data(contentsOf: bundledTiffURL) {
+                    let bReps = NSBitmapImageRep.imageReps(with: bTiffData).compactMap { $0 as? NSBitmapImageRep }
+                    let bDims = Set(bReps.map { "\($0.pixelsWide)x\($0.pixelsHigh)" })
+                    let b16pt = bReps.allSatisfy { abs($0.size.width - 16.0) < 0.01 && abs($0.size.height - 16.0) < 0.01 }
+                    expect(bReps.count == 2 && bDims == ["16x16", "32x32"] && b16pt,
+                           "S12: Bundled Contents/Resources/KeyKeyMenuTemplate.tiff is valid 2-rep HiDPI TIFF")
+                } else {
+                    expect(false, "S12: Bundled Contents/Resources/KeyKeyMenuTemplate.tiff exists and is readable")
+                }
 
                 // Verify format-independence on binary bplist00 representation as well
                 if let binData = try? PropertyListSerialization.data(fromPropertyList: plistObj, format: .binary, options: 0),
@@ -411,16 +429,16 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 expect(false, "S12: KeyKey.app Info.plist readable")
             }
 
-            for loc in ["en.lproj", "zh-Hant.lproj", "zh-Hans.lproj"] {
+            for loc in ["Base.lproj", "en.lproj", "zh-Hant.lproj", "zh-Hans.lproj"] {
                 let strURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/\(loc)/InfoPlist.strings")
                 if let strData = try? Data(contentsOf: strURL),
                    let dict = try? PropertyListSerialization.propertyList(from: strData, options: [], format: nil) as? [String: Any] {
                     let isKeyKey = (dict["CFBundleName"] as? String) == "KeyKey"
                         && (dict["CFBundleDisplayName"] as? String) == "KeyKey"
                         && (dict["com.keithli.inputmethod.KeyKey"] as? String) == "KeyKey"
-                        && (dict["com.keithli.inputmethod.KeyKey.Main"] as? String) == "KeyKey"
+                        && dict["com.keithli.inputmethod.KeyKey.Main"] == nil
                     expect(isKeyKey && !plistContainsForbiddenBrand(dict),
-                           "S12: \(loc)/InfoPlist.strings uses clean upstream 'KeyKey' branding")
+                           "S12: \(loc)/InfoPlist.strings uses clean single-source 'KeyKey' branding without legacy KeyKey.Main")
                 } else {
                     expect(false, "S12: \(loc)/InfoPlist.strings parseable via PropertyListSerialization")
                 }
@@ -493,19 +511,6 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         fbCtrl.hide()
         expect(!fbCtrl.isVisible, "S12: FloatingBarController hides panel on explicit hide()")
 
-        // Active-menu TIS contract check: includeAllInstalled == false returns only active menu sources
-        let activeList = (TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource]) ?? []
-        let hasActiveSelectable = activeList.contains { src in
-            guard let selRaw = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsSelectCapable),
-                  let enRaw = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsEnabled) else {
-                return false
-            }
-            return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(selRaw).takeUnretainedValue())
-                && CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(enRaw).takeUnretainedValue())
-        }
-        expect(activeList.isEmpty || hasActiveSelectable,
-               "S12: TISCreateInputSourceList(nil, false) returns active selectable keyboard source(s) in GUI sessions (count=\(activeList.count))")
-
         // Non-destructive installer postinstall contract: never kill ExtensionKit KeyboardSettings or TextInput agents
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -517,6 +522,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             let killsSystemUI = forbiddenAgents.contains { postinstallScript.contains($0) }
             expect(!killsSystemUI,
                    "S12: postinstall never kills KeyboardSettings, TextInputMenuAgent, or TextInputSwitcher (avoids ExtensionKit crash sheet)")
+            expect(postinstallScript.contains("DARWIN_USER_CACHE_DIR") && postinstallScript.contains("com.apple.IntlDataCache.le"),
+                   "S12: postinstall flushes stale per-container Carbon IntlDataCache.le* caches under DARWIN_USER_CACHE_DIR")
         } else {
             expect(false, "S12: Packaging/macOS/scripts/postinstall readable at \(postinstallURL.path)")
         }

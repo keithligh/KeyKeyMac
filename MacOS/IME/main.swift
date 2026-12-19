@@ -8,19 +8,18 @@ private func registerAndEnableInputSource(shouldSelect: Bool) -> Int32 {
         fputs("[KeyKey] Bundle path does not exist: \(bundleURL.path)\n", stderr)
         return 1
     }
-    let regStatus = TISRegisterInputSource(bundleURL as CFURL)
-    let enableSummary = KeyKeyTISInputSources.requestEnableMainMode(preferredBundleURL: bundleURL)
-    let activeTarget = KeyKeyTISInputSources.activeSelectableTarget(preferredBundleURL: bundleURL)
-    let isEnabledNow = (activeTarget != nil)
+    let (regStatus, enableSummary) = KeyKeyTISInputSources.registerAndRequestEnable(preferredBundleURL: bundleURL)
+    let isEnabledNow = KeyKeyTISInputSources.isEnabled(preferredBundleURL: bundleURL)
     let installedSources = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL, includeAllInstalled: true)
+    let primary = KeyKeyTISInputSources.primarySource(preferredBundleURL: bundleURL)
 
     var selectSummary = ""
     if shouldSelect {
-        if let target = activeTarget {
+        if isEnabledNow, let target = primary {
             let ok = KeyKeyTISInputSources.selectIfEnabled(preferredBundleURL: bundleURL)
-            let tid = KeyKeyTISInputSources.string(target, kTISPropertyInputSourceID) ?? KeyKeyTISInputSources.mainModeID
+            let tid = KeyKeyTISInputSources.string(target, kTISPropertyInputSourceID) ?? KeyKeyTISInputSources.bundleID
             selectSummary = ", select(\(tid))=\(ok ? "ok" : "err")"
-        } else if KeyKeyTISInputSources.pickSelectableTarget(from: installedSources) != nil {
+        } else if let target = primary, KeyKeyTISInputSources.bool(target, kTISPropertyInputSourceIsSelectCapable) {
             selectSummary = ", select=pending_user_approval_in_system_settings"
         } else {
             let desc = installedSources.map {

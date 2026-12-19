@@ -202,18 +202,15 @@ public enum KeyKeyIconRenderer {
         return img
     }
 
-    /// Renders an 18x18 pt monochrome vector PDF template icon ("K" keycap) for the macOS menu bar.
-    public static func renderMenuBarTemplatePDF(outputURL: URL) -> Bool {
-        var box = CGRect(x: 0, y: 0, width: 18, height: 18)
-        guard let consumer = CGDataConsumer(url: outputURL as CFURL),
-              let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else {
-            return false
-        }
-        ctx.beginPDFPage(nil)
+    private static func drawMonochromeMenuTemplate(in ctx: CGContext, canvas size: CGFloat) {
+        let scale = size / 18.0
+        ctx.saveGState()
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
+        ctx.interpolationQuality = .high
+        ctx.scaleBy(x: scale, y: scale)
 
-        let black = CGColor(gray: 0.0, alpha: 1.0)
+        let black = srgb(0, 0, 0, 1.0)
 
         // Outer keycap silhouette
         let borderRect = CGRect(x: 1.5, y: 1.5, width: 15.0, height: 15.0)
@@ -226,7 +223,7 @@ public enum KeyKeyIconRenderer {
 
         // Subtle keycap bottom bevel line to echo the sculpted mechanical keycap silhouette
         ctx.saveGState()
-        ctx.setStrokeColor(CGColor(gray: 0.0, alpha: 0.45))
+        ctx.setStrokeColor(srgb(0, 0, 0, 0.45))
         ctx.setLineWidth(0.85)
         ctx.setLineCap(.round)
         ctx.move(to: CGPoint(x: 4.0, y: 3.4))
@@ -244,8 +241,64 @@ public enum KeyKeyIconRenderer {
             ctx.restoreGState()
         }
 
+        ctx.restoreGState()
+    }
+
+    private static func renderMonochromeMenuTemplateBitmap(pixels: Int, pointSize: CGFloat = 16.0) -> NSBitmapImageRep? {
+        let px = max(1, pixels)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px,
+            pixelsHigh: px,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = NSSize(width: px, height: px)
+        guard let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+        let cgCtx = nsCtx.cgContext
+        cgCtx.clear(CGRect(x: 0, y: 0, width: px, height: px))
+        drawMonochromeMenuTemplate(in: cgCtx, canvas: CGFloat(px))
+        NSGraphicsContext.restoreGraphicsState()
+        rep.size = NSSize(width: pointSize, height: pointSize)
+        return rep
+    }
+
+    /// Renders an 18x18 pt monochrome vector PDF template icon ("K" keycap) for the macOS menu bar.
+    public static func renderMenuBarTemplatePDF(outputURL: URL) -> Bool {
+        var box = CGRect(x: 0, y: 0, width: 18, height: 18)
+        guard let consumer = CGDataConsumer(url: outputURL as CFURL),
+              let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else {
+            return false
+        }
+        ctx.beginPDFPage(nil)
+        drawMonochromeMenuTemplate(in: ctx, canvas: 18.0)
         ctx.endPDFPage()
         ctx.closePDF()
         return true
+    }
+
+    /// Renders a 2-representation HiDPI LZW monochrome TIFF template icon (16x16 @ 72 DPI + 32x32 @ 144 DPI)
+    /// matching Apple's built-in macOS InputMethodKit bundles (e.g. AinuIM.app) and OpenVanilla 1.8.7.
+    public static func renderMenuBarTemplateTIFF(outputURL: URL) -> Bool {
+        guard let rep1x = renderMonochromeMenuTemplateBitmap(pixels: 16, pointSize: 16.0),
+              let rep2x = renderMonochromeMenuTemplateBitmap(pixels: 32, pointSize: 16.0),
+              let tiffData = NSBitmapImageRep.tiffRepresentationOfImageReps(in: [rep1x, rep2x], using: .lzw, factor: 0) else {
+            return false
+        }
+        do {
+            try tiffData.write(to: outputURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

@@ -48,6 +48,19 @@ if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" 
     # Terminate any stale KeyKey process so macOS launches the updated system bundle
     killall KeyKey >/dev/null 2>&1 || true
 
+    # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
+    # sandboxed extensions (e.g. System Settings keyboard pane) regenerate fresh bundle metadata
+    # from /Library/Input Methods/KeyKey.app without terminating system UI extensions.
+    if [ -n "$CONSOLE_UID" ]; then
+        USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+        case "$USER_CACHE_DIR" in
+            /var/folders/*|/private/var/folders/*)
+                rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
+                      "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
+                ;;
+        esac
+    fi
+
     if [ -n "$CONSOLE_UID" ] && [ -x "$APP_PATH/Contents/MacOS/KeyKey" ]; then
         launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
             "$APP_PATH/Contents/MacOS/KeyKey" --register-input-source --select || true
