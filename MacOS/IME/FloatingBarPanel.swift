@@ -187,6 +187,9 @@ public final class KeyKeyFloatingBarController {
 
     public var isVisible: Bool { panel?.isVisible ?? false }
     public var currentFrame: NSRect { panel?.frame ?? .zero }
+    public var panelStyleMask: NSWindow.StyleMask { panel?.styleMask ?? [] }
+    public var panelHidesOnDeactivate: Bool { panel?.hidesOnDeactivate ?? true }
+    public var panelCollectionBehavior: NSWindow.CollectionBehavior { panel?.collectionBehavior ?? [] }
 
     public init() {}
 
@@ -206,7 +209,7 @@ public final class KeyKeyFloatingBarController {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.hidesOnDeactivate = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
         let v = FloatingBarView(frame: p.contentView?.bounds ?? .zero)
         v.autoresizingMask = [.width, .height]

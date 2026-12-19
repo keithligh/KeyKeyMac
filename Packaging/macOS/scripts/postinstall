@@ -48,15 +48,6 @@ if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" 
     # Terminate any stale KeyKey process so macOS launches the updated system bundle
     killall KeyKey >/dev/null 2>&1 || true
 
-    # Refresh cached NSBundle/TIS state in console user's input UI agents before requesting enablement
-    if [ -n "$CONSOLE_UID" ]; then
-        for agent in KeyboardSettings TextInputMenuAgent TextInputSwitcher; do
-            launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                /usr/bin/killall "$agent" >/dev/null 2>&1 || true
-        done
-        sleep 0.4
-    fi
-
     if [ -n "$CONSOLE_UID" ] && [ -x "$APP_PATH/Contents/MacOS/KeyKey" ]; then
         launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
             "$APP_PATH/Contents/MacOS/KeyKey" --register-input-source --select || true

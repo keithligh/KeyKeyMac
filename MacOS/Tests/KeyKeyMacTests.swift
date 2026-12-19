@@ -383,7 +383,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 expect((plistObj["LSUIElement"] as? Bool) == true, "S12: KeyKey.app Info.plist uses LSUIElement = true (allows NSPanel Floating Bar)")
                 expect(plistObj["LSBackgroundOnly"] == nil, "S12: KeyKey.app Info.plist omits LSBackgroundOnly (would prohibit NSPanel windows)")
                 expect((plistObj["TISIconIsTemplate"] as? Bool) == true, "S12: KeyKey.app Info.plist marks menu bar icon as monochrome template")
-                expect((plistObj["CFBundleVersion"] as? String) == "1017", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1017 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1018", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1018 for LaunchServices cache invalidation")
                 expect((plistObj["TICapsLockLanguageSwitchCapable"] as? Bool) == true, "S12: KeyKey.app Info.plist declares TICapsLockLanguageSwitchCapable = true")
                 if let modeDict = plistObj["ComponentInputModeDict"] as? [String: Any],
                    let modeList = modeDict["tsInputModeListKey"] as? [String: Any],
@@ -453,6 +453,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let fullWidth = fbCtrl.currentFrame.width
         expect(fbCtrl.isVisible && fbCtrl.currentFrame.height == 32 && fullWidth > 200,
                "S12: FloatingBarController shows non-activating panel at expected size (w=\(fullWidth), h=\(fbCtrl.currentFrame.height))")
+        expect(fbCtrl.panelStyleMask.contains(.nonactivatingPanel)
+            && fbCtrl.panelStyleMask.contains(.borderless)
+            && !fbCtrl.panelHidesOnDeactivate
+            && fbCtrl.panelCollectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]),
+               "S12: FloatingBarController NSPanel enforces .borderless/.nonactivatingPanel, hidesOnDeactivate=false, and all-Spaces/stationary/ignoresCycle flags")
 
         fbApp.floatingBarMiniMode = true
         fbCtrl.update(state: KeyKeyFloatingBarState(
@@ -500,6 +505,21 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         }
         expect(activeList.isEmpty || hasActiveSelectable,
                "S12: TISCreateInputSourceList(nil, false) returns active selectable keyboard source(s) in GUI sessions (count=\(activeList.count))")
+
+        // Non-destructive installer postinstall contract: never kill ExtensionKit KeyboardSettings or TextInput agents
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let postinstallURL = repoRoot.appendingPathComponent("Packaging/macOS/scripts/postinstall")
+        if let postinstallScript = try? String(contentsOf: postinstallURL, encoding: .utf8) {
+            let forbiddenAgents = ["KeyboardSettings", "TextInputMenuAgent", "TextInputSwitcher"]
+            let killsSystemUI = forbiddenAgents.contains { postinstallScript.contains($0) }
+            expect(!killsSystemUI,
+                   "S12: postinstall never kills KeyboardSettings, TextInputMenuAgent, or TextInputSwitcher (avoids ExtensionKit crash sheet)")
+        } else {
+            expect(false, "S12: Packaging/macOS/scripts/postinstall readable at \(postinstallURL.path)")
+        }
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")
