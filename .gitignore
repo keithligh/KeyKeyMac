@@ -1,0 +1,11 @@
+.DS_Store
+/.antigravity/
+/.build/
+/.swiftpm/
+/build/
+/dist/
+/EngineRust/target/
+/KeyKeyWin/
+/docs/governance/
+/internal-docs/
+/KEYKEY_MAC_PORTING_DOSSIER.md

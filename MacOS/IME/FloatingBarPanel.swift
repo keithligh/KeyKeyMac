@@ -1,0 +1,257 @@
+import AppKit
+
+// MARK: - Draggable Floating Status Bar Panel
+
+public struct KeyKeyFloatingBarState {
+    public var imName: String
+    public var isAlphanumeric: Bool
+    public var isFullWidth: Bool
+    public var isSimplified: Bool
+    public var appearance: KeyKeyAppearanceSettings
+}
+
+private final class FloatingBarView: NSView {
+    var state: KeyKeyFloatingBarState?
+    var palette = KeyKeyThemePalette.resolve(appearance: KeyKeyAppearanceSettings())
+    var emblemImage: NSImage = KeyKeyIconRenderer.renderAppEmblem(size: 20)
+
+    var onCycleIM: (() -> Void)?
+    var onToggleAlpha: (() -> Void)?
+    var onToggleFullWidth: (() -> Void)?
+    var onToggleSimplified: (() -> Void)?
+    var onToggleSymbols: (() -> Void)?
+    var onToggleKeyboard: (() -> Void)?
+    var onShowMenu: ((NSView, NSPoint) -> Void)?
+    var onDragFinished: ((NSPoint) -> Void)?
+
+    private var imRect: NSRect = .zero
+    private var alphaRect: NSRect = .zero
+    private var widthRect: NSRect = .zero
+    private var simpRect: NSRect = .zero
+    private var symRect: NSRect = .zero
+    private var kbdRect: NSRect = .zero
+    private var gearRect: NSRect = .zero
+
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartWindowOrigin: NSPoint = .zero
+    private var isDragging: Bool = false
+
+    override var isFlipped: Bool { true }
+
+    public func computeLayoutSize() -> NSSize {
+        imRect = .zero; alphaRect = .zero; widthRect = .zero
+        simpRect = .zero; symRect = .zero; kbdRect = .zero; gearRect = .zero
+        guard let st = state else { return NSSize(width: 240, height: 32) }
+
+        let h: CGFloat = 32
+        let pillH: CGFloat = 22
+        let pillY: CGFloat = (h - pillH) * 0.5
+        var x: CGFloat = 8
+
+        // Emblem
+        x += 22 + 6
+
+        // IM name pill
+        let imFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let imText = st.appearance.floatingBarMiniMode ? String(st.imName.prefix(2)) : st.imName
+        let imW = max(36, ceil((imText as NSString).size(withAttributes: [.font: imFont]).width) + 14)
+        imRect = NSRect(x: x, y: pillY, width: imW, height: pillH)
+        x += imW + 4
+
+        // SYSTEM_KNOWLEDGE.md §10: Hide [中/英] pill when CapsLock drives alphanumeric mode
+        if !st.appearance.capsLockAlphanumeric {
+            alphaRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+            x += 30
+        }
+
+        if !st.appearance.floatingBarMiniMode {
+            widthRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+            x += 30
+            simpRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+            x += 30
+            symRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+            x += 30
+            kbdRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+            x += 30
+        }
+
+        gearRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+        x += 26 + 8
+        return NSSize(width: x, height: h)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragStartMouse = NSEvent.mouseLocation
+        dragStartWindowOrigin = window?.frame.origin ?? .zero
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let win = window else { return }
+        let cur = NSEvent.mouseLocation
+        let dx = cur.x - dragStartMouse.x
+        let dy = cur.y - dragStartMouse.y
+        if hypot(dx, dy) > 3 {
+            isDragging = true
+        }
+        if isDragging {
+            win.setFrameOrigin(NSPoint(x: dragStartWindowOrigin.x + dx, y: dragStartWindowOrigin.y + dy))
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isDragging {
+            isDragging = false
+            if let origin = window?.frame.origin {
+                onDragFinished?(origin)
+            }
+            return
+        }
+        let pt = convert(event.locationInWindow, from: nil)
+        if imRect.contains(pt) { onCycleIM?() }
+        else if alphaRect.contains(pt) { onToggleAlpha?() }
+        else if widthRect.contains(pt) { onToggleFullWidth?() }
+        else if simpRect.contains(pt) { onToggleSimplified?() }
+        else if symRect.contains(pt) { onToggleSymbols?() }
+        else if kbdRect.contains(pt) { onToggleKeyboard?() }
+        else if gearRect.contains(pt) { onShowMenu?(self, NSPoint(x: gearRect.minX, y: gearRect.maxY + 4)) }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        onShowMenu?(self, pt)
+    }
+
+    private func drawPill(_ rect: NSRect, text: String, active: Bool = false) {
+        guard rect.width > 0 else { return }
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        (active ? palette.highlightBackground : palette.pillBackground).setFill()
+        path.fill()
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: active ? palette.highlightText : palette.pillText
+        ]
+        let sz = (text as NSString).size(withAttributes: attrs)
+        (text as NSString).draw(
+            at: NSPoint(x: rect.minX + (rect.width - sz.width) * 0.5, y: rect.minY + (rect.height - sz.height) * 0.5),
+            withAttributes: attrs
+        )
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let st = state else { return }
+        let alpha: CGFloat = st.appearance.transparentStatusBar ? 0.80 : 0.96
+        let outer = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+        palette.background.withAlphaComponent(alpha).setFill()
+        outer.fill()
+        palette.border.setStroke()
+        outer.lineWidth = 1.0
+        outer.stroke()
+
+        emblemImage.draw(in: NSRect(x: 8, y: 6, width: 20, height: 20))
+
+        let imLabel = st.appearance.floatingBarMiniMode ? String(st.imName.prefix(2)) : st.imName
+        drawPill(imRect, text: imLabel, active: false)
+        if alphaRect.width > 0 {
+            drawPill(alphaRect, text: st.isAlphanumeric ? "英" : "中", active: !st.isAlphanumeric)
+        }
+        if widthRect.width > 0 {
+            drawPill(widthRect, text: st.isFullWidth ? "全" : "半", active: st.isFullWidth)
+        }
+        if simpRect.width > 0 {
+            drawPill(simpRect, text: st.isSimplified ? "簡" : "繁", active: st.isSimplified)
+        }
+        if symRect.width > 0 {
+            drawPill(symRect, text: "☺", active: false)
+        }
+        if kbdRect.width > 0 {
+            drawPill(kbdRect, text: "⌨", active: false)
+        }
+        drawPill(gearRect, text: "⚙", active: false)
+    }
+}
+
+public final class KeyKeyFloatingBarController {
+    private var panel: NSPanel?
+    private var view: FloatingBarView?
+    private var hasPositioned: Bool = false
+
+    public var onCycleIM: (() -> Void)?
+    public var onToggleAlpha: (() -> Void)?
+    public var onToggleFullWidth: (() -> Void)?
+    public var onToggleSimplified: (() -> Void)?
+    public var onToggleSymbols: (() -> Void)?
+    public var onToggleKeyboard: (() -> Void)?
+    public var onBuildMenu: (() -> NSMenu)?
+    public var onPersistPosition: ((Int, Int) -> Void)?
+
+    public init() {}
+
+    private func ensurePanel() {
+        if panel != nil { return }
+        let p = NSPanel(
+            contentRect: NSRect(x: 100, y: 100, width: 280, height: 32),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.level = .statusBar
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        let v = FloatingBarView(frame: p.contentView?.bounds ?? .zero)
+        v.autoresizingMask = [.width, .height]
+        v.onCycleIM = { [weak self] in self?.onCycleIM?() }
+        v.onToggleAlpha = { [weak self] in self?.onToggleAlpha?() }
+        v.onToggleFullWidth = { [weak self] in self?.onToggleFullWidth?() }
+        v.onToggleSimplified = { [weak self] in self?.onToggleSimplified?() }
+        v.onToggleSymbols = { [weak self] in self?.onToggleSymbols?() }
+        v.onToggleKeyboard = { [weak self] in self?.onToggleKeyboard?() }
+        v.onShowMenu = { [weak self] anchorView, pt in
+            guard let menu = self?.onBuildMenu?() else { return }
+            menu.popUp(positioning: nil, at: pt, in: anchorView)
+        }
+        v.onDragFinished = { [weak self] origin in
+            self?.onPersistPosition?(Int(origin.x), Int(origin.y))
+        }
+        p.contentView = v
+        panel = p
+        view = v
+    }
+
+    public func update(state: KeyKeyFloatingBarState) {
+        guard state.appearance.showFloatingBar else {
+            hide()
+            return
+        }
+        ensurePanel()
+        guard let panel = panel, let v = view else { return }
+        v.state = state
+        v.palette = KeyKeyThemePalette.resolve(appearance: state.appearance)
+        let size = v.computeLayoutSize()
+
+        var origin = panel.frame.origin
+        if !hasPositioned {
+            let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            if state.appearance.floatingBarPosX >= 0 && state.appearance.floatingBarPosY >= 0 {
+                origin = NSPoint(
+                    x: max(screen.minX + 8, min(CGFloat(state.appearance.floatingBarPosX), screen.maxX - size.width - 8)),
+                    y: max(screen.minY + 8, min(CGFloat(state.appearance.floatingBarPosY), screen.maxY - size.height - 8))
+                )
+            } else {
+                origin = NSPoint(x: screen.maxX - size.width - 24, y: screen.minY + 48)
+            }
+            hasPositioned = true
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        v.needsDisplay = true
+        panel.orderFrontRegardless()
+    }
+
+    public func hide() {
+        panel?.orderOut(nil)
+    }
+}

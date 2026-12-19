@@ -1,0 +1,323 @@
+import Foundation
+import AppKit
+
+// MARK: - KeyKeyMac Golden Verification Suite (Ported from KeyKeyCoreTests.cpp Sections 1–34 + macOS Contracts)
+
+private var gPassed = 0
+private var gFailed = 0
+
+private func expect(_ cond: Bool, _ label: String) {
+    if cond {
+        gPassed += 1
+        print("[PASS] \(label)")
+    } else {
+        gFailed += 1
+        fputs("[FAIL] \(label)\n", stderr)
+    }
+}
+
+private func typeAsciiOV(_ session: KeyKeySession, _ seq: String) -> (committed: String, last: KeyKeyStepSnapshot) {
+    var committed = ""
+    var last = KeyKeyStepSnapshot()
+    for ch in seq {
+        guard let scalar = ch.unicodeScalars.first, scalar.value < 128 else { continue }
+        var mods: UInt32 = 0
+        if ch == "<" || ch == ">" || ch == "?" || ch == "!" || (scalar.value >= 65 && scalar.value <= 90) {
+            mods |= UInt32(KK_MOD_SHIFT)
+        }
+        last = session.handleOVKey(keyCode: scalar.value, modifiers: mods)
+        committed += last.committedText
+    }
+    return (committed, last)
+}
+
+private func runAllTests(dataDir: String) {
+    let fm = FileManager.default
+    let tempUser = fm.temporaryDirectory.appendingPathComponent("KeyKeyMacTests_\(ProcessInfo.processInfo.processIdentifier)").path
+    try? fm.removeItem(atPath: tempUser)
+    try? fm.createDirectory(atPath: tempUser, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: tempUser) }
+
+    // 1. Bopomofo Standard layout & Shifted ASCII punctuation contract (SYSTEM_KNOWLEDGE.md §1)
+    do {
+        let composed = KeyKeyRuntime.composeBopomofoKeys(layout: "Standard", keys: "su3")
+        expect(composed == "\u{310B}\u{3127}\u{02C7}", "S1: Rust Standard Bopomofo composes su3 -> ㄋㄧˇ")
+
+        let plainComma = MacKeyTranslator.printableAsciiFromKeyCode(MacKeyTranslator.vkComma, shiftDown: false, capsLockOn: false)
+        let shiftComma = MacKeyTranslator.printableAsciiFromKeyCode(MacKeyTranslator.vkComma, shiftDown: true, capsLockOn: false)
+        expect(plainComma == UInt8(ascii: ","), "S1: Unshifted vkComma -> ','")
+        expect(shiftComma == UInt8(ascii: "<"), "S1: Shifted vkComma -> '<'")
+
+        // Option/Control dead-key immunity: macOS sends 'ß' for Option+S, translator must still yield ASCII 's'
+        let optS = MacKeyInput(keyCode: 0x01, characters: "ß", modifierFlags: [.control, .option])
+        let trOptS = MacKeyTranslator.translateToOVKey(input: optS, capsLockAlphanumeric: false)
+        expect(trOptS?.ovKeyCode == UInt32(UInt8(ascii: "s")) && (trOptS?.ovModifiers ?? 0) & UInt32(KK_MOD_CTRL | KK_MOD_ALT_OPT) != 0,
+               "S1-Mac: Ctrl+Opt+S ignores macOS Option dead-key 'ß' and yields ASCII 's'")
+    }
+
+    // 2. Boot runtime against pre-cooked 35.98 MB KeyKeyLexicon.klm (zero-copy POSIX mmap)
+    let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
+    expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
+    expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
+    expect(runtime.databaseVersion == "1.0.16-win11-2026", "S2: Lexicon version == 1.0.16-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.unigramCount == 566_853, "S2: Unigram count == 566,853 (got \(runtime.unigramCount))")
+    expect(runtime.bigramCount == 20_136, "S2: Bigram count == 20,136 (got \(runtime.bigramCount))")
+    expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
+
+    // 3. Safe 1st-time shortcut defaults (v1.0.15) & Jyutping ALWAYS LAST
+    do {
+        let app = runtime.appearanceSettings
+        expect(app.ignoreShiftToggle == true, "S3: Default IgnoreShiftAsAlphanumericModeToggleKey == true (PyCharm Double-Shift safe)")
+        expect(app.chineseConverterToggleKey.isEmpty, "S3: Default ChineseConverterToggleKey == ''")
+        expect(app.repeatLastCommitTextKey.isEmpty, "S3: Default RepeatLastCommitTextKey == ''")
+        expect(app.oneKeyTrigger.isEmpty, "S3: Default OneKeyTriggerKey == ''")
+        expect(app.showNotifyWindow == false, "S3: Default ShouldUseNotifyWindow == false")
+        expect(app.showFloatingBar == true, "S3: Default ShouldShowFloatingBar == true")
+
+        let labelOff = KeyKeyLocalization.alphanumericToggleMenuLabel(lang: "en", isAlphanumeric: false, ignoreShiftToggle: true, capsLockAlphanumeric: false)
+        expect(!labelOff.contains("(Shift)"), "S3: Menu label omits (Shift) when Shift toggle disabled")
+        let labelOn = KeyKeyLocalization.alphanumericToggleMenuLabel(lang: "en", isAlphanumeric: false, ignoreShiftToggle: false, capsLockAlphanumeric: false)
+        expect(labelOn.contains("(Shift)"), "S3: Menu label includes (Shift) when Shift toggle enabled")
+
+        let schemes = KeyKeyLocalization.cantoneseSchemes(lang: "zh-HK").map { $0.key }
+        expect(schemes == ["NewYale", "Yale", "SidneyLau", "EduHK", "Jyutping"],
+               "S3: Cantonese scheme order strictly NewYale -> Yale -> SidneyLau -> EduHK -> Jyutping (Jyutping LAST)")
+    }
+
+    // 4. SmartCantonese default IM (NewYale, 4-tier DAG, candidate_header, Space commits #1)
+    do {
+        expect(runtime.primaryInputMethod() == "SmartCantonese", "S4: Default primary IM is SmartCantonese")
+        let session = runtime.createSession()
+        session.activate()
+
+        let (_, res) = typeAsciiOV(session, "neihhou")
+        expect(res.composingText == "你好", "S4: SmartCantonese 'neihhou' composes '你好' (got '\(res.composingText)')")
+        expect(res.candidateVisible && !res.candidateHeader.isEmpty, "S4: SmartCantonese displays formatted_preedit() in candidateHeader ('\(res.candidateHeader)')")
+        let committed = session.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+        expect(committed.committedText == "你好", "S4: SmartCantonese default Space commits #1 '你好' (got '\(committed.committedText)')")
+
+        // Under default NewYale, `mo` (/mou/) must never hijack to '唔我', and `moh` (/mo/) surfaces '麼' on Page 1
+        let (_, moRes) = typeAsciiOV(session, "mo")
+        expect(moRes.composingText != "唔我" && !moRes.candidates.isEmpty, "S4: SmartCantonese NewYale 'mo' never hijacks to '唔我'")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, mohRes) = typeAsciiOV(session, "moh")
+        expect(mohRes.candidates.contains("麼") && mohRes.composingText != "唔我", "S4: SmartCantonese NewYale 'moh' includes '麼' on Page 1 and never '唔我'")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // SmartCantonese punctuation override: inline `neihhou,` + Return -> `你好,` (KeyKeyCoreTests §33)
+        let cantoPlist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "SmartCantonese")
+        let cDoc = KeyKeyPlistStore.load(path: cantoPlist)
+        cDoc.setString("UseOverrideTable", "Punctuations-cj-halfwidth-cin")
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+        let (_, cStep) = typeAsciiOV(session, "neihhou,")
+        let cCommit = session.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+        expect(cStep.composingText == "你好," && cCommit.committedText == "你好,",
+               "S4: SmartCantonese UseOverrideTable half-width composes & commits '你好,' (got '\(cCommit.committedText)')")
+        cDoc.setString("UseOverrideTable", "")
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+        session.deactivate()
+    }
+
+    // 5. SmartMandarin & Shifted ASCII punctuation (su3cl3 -> 你好, Shift+, -> ，)
+    do {
+        expect(runtime.setPrimaryInputMethod("SmartMandarin"), "S5: Switch to SmartMandarin")
+        let session = runtime.createSession()
+        session.activate()
+        let (_, res) = typeAsciiOV(session, "su3cl3")
+        expect(res.composingText == "你好", "S5: SmartMandarin su3cl3 -> 你好")
+        let enterRes = session.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+        expect(enterRes.committedText == "你好", "S5: SmartMandarin Return commits 你好")
+
+        let shiftCommaEvent = MacKeyInput(keyCode: MacKeyTranslator.vkComma, characters: "<", modifierFlags: [.shift])
+        let punctRes = session.handleMacKey(shiftCommaEvent)
+        let punctCommit = punctRes.committedText.isEmpty
+            ? session.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0).committedText
+            : punctRes.committedText
+        expect(punctCommit == "，", "S5: SmartMandarin Shift+, yields full-width '，' (got '\(punctCommit)')")
+        session.deactivate()
+    }
+
+    // 6. RelaxHK (personal untouchable table) & NewYale (>256 exact-key homophones preserved)
+    do {
+        expect(runtime.setPrimaryInputMethod("Generic-Relaxhk-cin"), "S6: Switch to RelaxHK")
+        let session = runtime.createSession()
+        session.activate()
+        _ = typeAsciiOV(session, "ngo")
+        let ngoCommit = session.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+        expect(ngoCommit.committedText == "我", "S6: RelaxHK 'ngo' + '1' -> '我'")
+
+        _ = typeAsciiOV(session, "sung")
+        let p0 = session.snapshotState()
+        let p1 = session.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+        expect(p0.pageCount >= 2 && p1.currentPage == 1, "S6: RelaxHK 'sung' Space advances candidate page")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        session.deactivate()
+
+        expect(runtime.setPrimaryInputMethod("Generic-NewYale-cin"), "S6: Switch to NewYale.cin")
+        let nySession = runtime.createSession()
+        nySession.activate()
+        let (_, jiRes) = typeAsciiOV(nySession, "ji")
+        expect(jiRes.allCandidates.count == 740, "S6: NewYale exact-key 'ji' preserves all 740 candidates > 256 cap (got \(jiRes.allCandidates.count))")
+        _ = nySession.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        let (_, yunRes) = typeAsciiOV(nySession, "yun")
+        expect(yunRes.allCandidates.count == 473, "S6: NewYale exact-key 'yun' preserves all 473 candidates > 256 cap (got \(yunRes.allCandidates.count))")
+        _ = nySession.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        nySession.deactivate()
+    }
+
+    // 7. Cangjie 3/5 wildcard, Chinese full-width '~ -> ～', idle '-', '=', '/', '@' passthrough, and half-width override 'a,' -> '日,'
+    do {
+        expect(runtime.setPrimaryInputMethod("Generic-cj5-hk-cin"), "S7: Switch to Cangjie 5 (HK)")
+        let session = runtime.createSession()
+        session.activate()
+
+        let tildeRes = session.handleMacKey(MacKeyInput(keyCode: 0x32, characters: "~", modifierFlags: [.shift]))
+        expect(tildeRes.handled && tildeRes.committedText == "～", "S7: Chinese full-width '~' -> '～'")
+
+        for (kc, ch) in [(UInt16(0x1B), "-"), (UInt16(0x18), "="), (UInt16(0x2C), "/"), (UInt16(0x13), "@")] {
+            let mods: NSEvent.ModifierFlags = (ch == "@") ? [.shift] : []
+            let ev = MacKeyInput(keyCode: kc, characters: ch, modifierFlags: mods)
+            let handled = session.testMacKey(ev)
+            let step = session.handleMacKey(ev)
+            expect(!handled && !step.handled, "S7: Idle half-width '\(ch)' passes through (test==handle==false)")
+        }
+
+        // Gen 3 Cangjie buffered radical + half-width override (`a,` -> `日,`)
+        expect(runtime.setPrimaryInputMethod("Generic-cj-cin"), "S7: Switch to Cangjie 3")
+        let cj3Plist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "Generic-cj-cin")
+        let cj3Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-cj-cin")
+        cj3Doc.setString("UseOverrideTable", "Punctuations-cj-halfwidth-cin")
+        try? KeyKeyPlistStore.saveAtomic(path: cj3Plist, doc: cj3Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+        let (cj3Commit, _) = typeAsciiOV(session, "a,")
+        expect(cj3Commit == "日,", "S7: Cangjie 3 buffered 'a,' with half-width override commits '日,' (got '\(cj3Commit)')")
+        session.deactivate()
+    }
+
+    // 8. 5-Stroke (Generic-stroke5-cin): simultaneous hspnz + wsadz + jkluio AND Opt-In G6 One-Handed Numpad Mode via real Carbon keyCodes!
+    do {
+        expect(runtime.setPrimaryInputMethod("Generic-stroke5-cin"), "S8: Switch to 5-Stroke")
+        let session = runtime.createSession()
+        session.activate()
+
+        // Default OFF: physical Numpad 7 (keyCode 89) passes through when UseNumpadStrokeKeys == false
+        let np7 = MacKeyInput(keyCode: 89, characters: "7")
+        expect(!session.testMacKey(np7) && !session.handleMacKey(np7).handled,
+               "S8: 5-Stroke Numpad 7 passes through when UseNumpadStrokeKeys is default OFF")
+
+        // Simultaneous Apple right-hand jklui+o: `j` = 一
+        let jRes = session.handleMacKey(MacKeyInput(keyCode: 0x26, characters: "j"))
+        expect(jRes.handled && jRes.composingText == "一", "S8: 5-Stroke jkluio maps 'j' -> '一'")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // Enable opt-in G6 Numpad mode strictly on Generic-stroke5-cin
+        let st5Plist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "Generic-stroke5-cin")
+        let st5Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-stroke5-cin")
+        expect(st5Doc.getBool("UseNumpadStrokeKeys", defaultValue: true) == false, "S8: Default Generic-stroke5-cin plist seeds UseNumpadStrokeKeys = false")
+        st5Doc.setBool("UseNumpadStrokeKeys", true)
+        try? KeyKeyPlistStore.saveAtomic(path: st5Plist, doc: st5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // Verify CinHelper never writes UseNumpadStrokeKeys to non-stroke5 tables
+        let cjDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-cj-cin")
+        expect(!cjDoc.hasKey("UseNumpadStrokeKeys"), "S8: Generic-cj-cin plist does NOT contain UseNumpadStrokeKeys")
+
+        // Type `9786577` on physical macOS Numpad (`92,89,91,88,87,89,89`) -> wildcard matches 香!
+        let seq: [(UInt16, String)] = [(92, "9"), (89, "7"), (91, "8"), (88, "6"), (87, "5"), (89, "7"), (89, "7")]
+        var lastSnap = KeyKeyStepSnapshot()
+        for (kc, ch) in seq {
+            let ev = MacKeyInput(keyCode: kc, characters: ch)
+            let probed = session.testMacKey(ev)
+            lastSnap = session.handleMacKey(ev)
+            expect(probed == lastSnap.handled && lastSnap.handled, "S8: G6 Numpad key '\(ch)' test==handle==true")
+        }
+        expect(lastSnap.composingText == "丿一丨＊乛一一" && lastSnap.candidates.contains("香"),
+               "S8: G6 Numpad 9786577 composes '丿一丨＊乛一一' with '香' candidate (got '\(lastSnap.composingText)')")
+
+        // Numpad 0 (keyCode 82) locks candidate list (`candidateInControl == true`), Numpad '.' (keyCode 65) unlocks back to live
+        let lockRes = session.handleMacKey(MacKeyInput(keyCode: 82, characters: "0"))
+        expect(lockRes.handled && lockRes.candidateInControl, "S8: G6 Numpad 0 locks candidate list")
+        let unlockRes = session.handleMacKey(MacKeyInput(keyCode: 65, characters: "."))
+        expect(unlockRes.handled && !unlockRes.candidateInControl, "S8: G6 Numpad '.' unlocks back to live compose")
+        let delRes = session.handleMacKey(MacKeyInput(keyCode: 65, characters: "."))
+        expect(delRes.handled && delRes.composingText == "丿一丨＊乛一", "S8: G6 Numpad '.' deletes last stroke in live compose")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        session.deactivate()
+    }
+
+    // 9. Caps Lock Alphanumeric A..Z Case-Inversion (SYSTEM_KNOWLEDGE.md §10) & OpenCC TC->SC
+    do {
+        let genPlist = KeyKeyPlistStore.pathForModule(userDir: tempUser)
+        let gDoc = KeyKeyPlistStore.load(path: genPlist)
+        gDoc.setBool("EnablesCapsLockAsAlphanumericModeToggle", true)
+        try? KeyKeyPlistStore.saveAtomic(path: genPlist, doc: gDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let session = runtime.createSession()
+        session.activate()
+        let lowerA = session.handleMacKey(MacKeyInput(keyCode: 0x00, characters: "A", modifierFlags: [.capsLock]))
+        let upperA = session.handleMacKey(MacKeyInput(keyCode: 0x00, characters: "a", modifierFlags: [.capsLock, .shift]))
+        expect(lowerA.handled && lowerA.committedText == "a", "S9: CapsLock alphanumeric inverts unshifted A -> 'a'")
+        expect(upperA.handled && upperA.committedText == "A", "S9: CapsLock alphanumeric inverts Shift+A -> 'A'")
+
+        gDoc.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+        try? KeyKeyPlistStore.saveAtomic(path: genPlist, doc: gDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // OpenCC TC -> SC output filter
+        _ = runtime.setSimplifiedChineseEnabled(true)
+        let scOut = runtime.convertOutputFilters("台灣國語輸入法")
+        expect(scOut == "台湾国语输入法", "S9: OpenCC TC2SC converts '台灣國語輸入法' -> '台湾国语输入法' (got '\(scOut)')")
+        _ = runtime.setSimplifiedChineseEnabled(false)
+        session.deactivate()
+    }
+
+    // 10. User Phrase DB (`OVIMMandarinPackage/SmartMandarinUserData.db`), Cantonese Scheme Auto-Fill & Exclusions
+    do {
+        let dbPath = KeyKeyPlistStore.resolveUserPhraseDbPath(userDir: tempUser)
+        let sysKlm = KeyKeyPlistStore.resolveSystemLexiconPath(dataDir: dataDir)
+
+        let nyJan = KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: sysKlm, character: "@CANTO_SCHEME:NewYale:真")
+        let jpZan = KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: sysKlm, character: "@CANTO_SCHEME:Jyutping:真")
+        expect(nyJan.first == "jan" && jpZan.first == "zan", "S10: Phrase reading auto-fill '真' -> NewYale 'jan' vs Jyutping 'zan'")
+
+        expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: dbPath, phrase: "真係", reading: "newyale:jan,hai"), "S10: Add Cantonese user phrase via newyale: prefix")
+        let allRows = KeyKeyPhraseBridge.getAll(dbPath: dbPath)
+        expect(allRows.contains(where: { $0.phrase == "真係" && $0.reading == "粵:zan,hai" }),
+               "S10: Stored canonical Cantonese reading is '粵:zan,hai'")
+
+        expect(KeyKeyPhraseBridge.addExclusion(dbPath: dbPath, phrase: "測試詞", reading: "ㄘㄜˋ,ㄕˋ,ㄘˊ"), "S10: Add phrase exclusion")
+        expect(KeyKeyPhraseBridge.getExclusionCount(dbPath: dbPath) == 1, "S10: Exclusion count == 1")
+        expect(KeyKeyPhraseBridge.removeExclusion(dbPath: dbPath, phrase: "測試詞", reading: "ㄘㄜˋ,ㄕˋ,ㄘˊ"), "S10: Remove exclusion")
+        expect(KeyKeyPhraseBridge.getExclusionCount(dbPath: dbPath) == 0, "S10: Exclusion count == 0 after remove")
+    }
+
+    // 11. 10,000 ms Reverse-Lookup Tooltip vs 750 ms Status Toast Lifecycle
+    do {
+        let ctrl = KeyKeyToolTipAndToastController()
+        var app = KeyKeyAppearanceSettings()
+        app.showNotifyWindow = true
+        ctrl.showToolTip(text: "倉頡反查：一日", caretRect: .zero, appearance: app, headlessTestMode: true)
+        expect(ctrl.isToolTipVisible && ctrl.lastToolTipHoldMs == 10_000, "S11: Reverse-lookup tooltip hold duration is strictly 10,000 ms")
+        ctrl.dismissToolTip()
+        expect(!ctrl.isToolTipVisible, "S11: Reverse-lookup tooltip dismisses immediately on click/key/popup toggle")
+
+        ctrl.showStatusToast(text: "中文", caretRect: .zero, appearance: app, headlessTestMode: true)
+        expect(ctrl.isToastVisible && ctrl.lastToastHoldMs == 750, "S11: Mode-switch status toast hold duration is 750 ms")
+        ctrl.dismissAll()
+    }
+
+    print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")
+    exit(gFailed == 0 ? 0 : 1)
+}
+
+@main
+struct KeyKeyMacTestsMain {
+    static func main() {
+        let dataDirArg = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : KeyKeyPlistStore.resolveDataDir()
+        runAllTests(dataDir: dataDirArg)
+    }
+}

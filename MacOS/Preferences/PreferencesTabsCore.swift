@@ -1,0 +1,584 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Helper Punctuation Picker (Preserving Custom Non-Preset `UseOverrideTable` Values)
+
+struct PunctuationStylePicker: View {
+    @ObservedObject var store: PreferencesStore
+    @Binding var selection: String
+
+    var body: some View {
+        let presets = KeyKeyLocalization.punctuationStyles(lang: store.uiLang)
+        let isCustom = !presets.contains(where: { $0.key == selection })
+        Picker(store.t("標點符號寬度：", "标点符号宽度：", "Punctuation Style:"), selection: Binding(
+            get: { selection },
+            set: { newVal in
+                selection = newVal
+                store.markDirty()
+            }
+        )) {
+            ForEach(presets, id: \.key) { opt in
+                Text(opt.label).tag(opt.key)
+            }
+            if isCustom {
+                Text("\(store.t("自訂", "自定义", "Custom")): \(selection)").tag(selection)
+            }
+        }
+    }
+}
+
+// MARK: - Tab 1: General
+
+struct GeneralTabView: View {
+    @ObservedObject var store: PreferencesStore
+
+    private let triggerKeys = ["", "`", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GroupBox(store.t("啟用的輸入法模組", "启用的输入法模块", "Enabled Input Methods")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(store.moduleRows) { row in
+                            Toggle(row.displayName, isOn: Binding(
+                                get: { row.enabled },
+                                set: { store.setModuleEnabled(id: row.id, enabled: $0) }
+                            ))
+                        }
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox(store.t("基本與模式設定", "基本与模式设置", "Mode & Language")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(store.t("主要輸入法：", "主要输入法：", "Primary Input Method:"), selection: Binding(
+                            get: { store.primaryInputMethod },
+                            set: { store.primaryInputMethod = $0; store.markDirty() }
+                        )) {
+                            ForEach(store.moduleRows.filter { $0.enabled }) { row in
+                                Text(row.displayName).tag(row.id)
+                            }
+                        }
+
+                        Picker(store.t("啟動預設模式：", "启动默认模式：", "Initial Input Mode:"), selection: Binding(
+                            get: { store.initialInputMode },
+                            set: { store.initialInputMode = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("中文", "中文", "Chinese")).tag("Chinese")
+                            Text(store.t("英文", "英文", "English")).tag("English")
+                        }
+
+                        Picker(store.t("介面語言：", "界面语言：", "UI Language:"), selection: Binding(
+                            get: { store.uiLang },
+                            set: { store.uiLang = $0; store.markDirty() }
+                        )) {
+                            Text("繁體中文").tag("zh-HK")
+                            Text("简体中文").tag("zh-CN")
+                            Text("English").tag("en")
+                        }
+
+                        Toggle(store.t("簡體中文輸出 (OpenCC)", "简体中文输出 (OpenCC)", "Simplified Chinese Output (OpenCC)"), isOn: Binding(
+                            get: { store.simplifiedOutput },
+                            set: { store.simplifiedOutput = $0; store.markDirty() }
+                        ))
+
+                        Toggle(store.t("啟用聯想詞 (Shift + 1..9)", "启用联想词 (Shift + 1..9)", "Enable Associated Phrases (Shift + 1..9)"), isOn: Binding(
+                            get: { store.associatedPhrase },
+                            set: { store.associatedPhrase = $0; store.markDirty() }
+                        ))
+
+                        Picker(store.t("反查編碼：", "反查编码：", "Reverse Lookup:"), selection: Binding(
+                            get: { store.reverseLookupId },
+                            set: { store.reverseLookupId = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("關閉", "关闭", "Off")).tag("")
+                            ForEach(store.moduleRows) { row in
+                                Text(row.displayName).tag(row.id)
+                            }
+                        }
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.t("全域快速鍵（首次安裝預設不干擾 IDE 與系統快速鍵）", "全局快捷键（首次安装默认不干扰 IDE 与系统快捷键）", "Global Shortcuts (Non-Intrusive Safe Defaults)")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(store.t("停用單按 Shift 切換中英文（推薦，避免干擾 PyCharm Double-Shift）", "停用单按 Shift 切换中英文（推荐，避免干扰 PyCharm Double-Shift）", "Disable bare Shift tap toggle (Recommended for IDE Double-Shift)"), isOn: Binding(
+                            get: { store.ignoreShiftToggle },
+                            set: { store.ignoreShiftToggle = $0; store.markDirty() }
+                        ))
+
+                        Toggle(store.t("使用 Caps Lock 切換中英文（亮燈為英文模式）", "使用 Caps Lock 切换中英文（亮灯为英文模式）", "Use Caps Lock to toggle Chinese/English mode"), isOn: Binding(
+                            get: { store.capsLockAlphanumeric },
+                            set: { store.capsLockAlphanumeric = $0; store.markDirty() }
+                        ))
+
+                        Toggle(store.t("使用 Ctrl+\\ 循環切換輸入法", "使用 Ctrl+\\ 循环切换输入法", "Cycle Input Methods with Ctrl+\\"), isOn: Binding(
+                            get: { store.toggleImCtrlBackslash },
+                            set: { store.toggleImCtrlBackslash = $0; store.markDirty() }
+                        ))
+
+                        Picker(store.t("繁簡切換鍵 (Ctrl+Opt+鍵)：", "繁简切换键 (Ctrl+Opt+键)：", "Traditional/Simplified Toggle (Ctrl+Opt+Key):"), selection: Binding(
+                            get: { store.chineseConverterToggleKey },
+                            set: { store.chineseConverterToggleKey = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("停用（預設）", "停用（默认）", "Disabled (Default)")).tag("")
+                            ForEach(triggerKeys.filter { $0 != "" && $0 != "`" }, id: \.self) { k in
+                                Text("Ctrl+Opt+\(k)").tag(k)
+                            }
+                        }
+
+                        Picker(store.t("重複上次輸入 (Ctrl+Opt+鍵)：", "重复上次输入 (Ctrl+Opt+键)：", "Repeat Last Commit (Ctrl+Opt+Key):"), selection: Binding(
+                            get: { store.repeatLastCommitTextKey },
+                            set: { store.repeatLastCommitTextKey = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("停用（預設）", "停用（默认）", "Disabled (Default)")).tag("")
+                            ForEach(triggerKeys.filter { $0 != "" && $0 != "`" }, id: \.self) { k in
+                                Text("Ctrl+Opt+\(k)").tag(k)
+                            }
+                        }
+
+                        Picker(store.t("一點通符號觸發鍵 (OneKey)：", "一点通符号触发键 (OneKey)：", "OneKey Trigger Key:"), selection: Binding(
+                            get: { store.oneKeyTriggerKey },
+                            set: { store.oneKeyTriggerKey = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("停用（預設）", "停用（默认）", "Disabled (Default)")).tag("")
+                            Text("` (Backtick)").tag("`")
+                        }
+                    }
+                    .padding(6)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
+
+// MARK: - Tab 2: Cantonese (SmartCantonese — NewYale Default & Jyutping ALWAYS LAST!)
+
+struct CantoneseTabView: View {
+    @ObservedObject var store: PreferencesStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GroupBox(store.t("智慧粵語拼音方案", "智慧粤语拼音方案", "Smart Cantonese Romanization")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(store.t("拼音方案：", "拼音方案：", "Romanization Scheme:"), selection: Binding(
+                            get: { store.cantoScheme },
+                            set: { store.cantoScheme = $0; store.markDirty() }
+                        )) {
+                            ForEach(KeyKeyLocalization.cantoneseSchemes(lang: store.uiLang), id: \.key) { opt in
+                                Text(opt.label).tag(opt.key)
+                            }
+                        }
+
+                        Toggle(store.t("額外寬鬆懶音容錯 (n/l, ng/零聲母, gw/g)", "额外宽松懒音容错 (n/l, ng/零声母, gw/g)", "Extra Fuzzy Lazy-Sound Tolerance"), isOn: Binding(
+                            get: { store.cantoFuzzyLazy },
+                            set: { store.cantoFuzzyLazy = $0; store.markDirty() }
+                        ))
+
+                        Toggle(store.t("啟用聲母簡拼（如 nh -> 你好）", "启用声母简拼（如 nh -> 你好）", "Enable Initial Abbreviations"), isOn: Binding(
+                            get: { store.cantoInitialAbbrev },
+                            set: { store.cantoInitialAbbrev = $0; store.markDirty() }
+                        ))
+
+                        Toggle(store.t("允許數字 1–6 輸入聲調", "允许数字 1–6 输入声调", "Allow Numeric Tone Input (1–6)"), isOn: Binding(
+                            get: { store.cantoNumericTones },
+                            set: { store.cantoNumericTones = $0; store.markDirty() }
+                        ))
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.t("選字與組字行為", "选字与组字行为", "Candidate & Composition Behavior")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(store.t("空白鍵行為：", "空格键行为：", "Space Key Behavior:"), selection: Binding(
+                            get: { store.cantoSpaceCommitsFirst },
+                            set: { store.cantoSpaceCommitsFirst = $0; store.markDirty() }
+                        )) {
+                            Text(store.t("送出高亮 / 第一個候選字（推薦）", "送出高亮 / 第一个候选字（推荐）", "Commit Highlighted / #1 Candidate (Default)")).tag(true)
+                            Text(store.t("往下翻頁（候選詞下一頁）", "往下翻页（候选词下一页）", "Next Candidate Page")).tag(false)
+                        }
+
+                        HStack {
+                            Text(store.t("選字鍵：", "选字键：", "Selection Keys:"))
+                            TextField("1234567890", text: Binding(
+                                get: { store.cantoSelKeys },
+                                set: { store.cantoSelKeys = $0; store.markDirty() }
+                            ))
+                            .frame(width: 160)
+                        }
+
+                        Stepper(
+                            value: Binding(
+                                get: { store.cantoBufferSize },
+                                set: { store.cantoBufferSize = $0; store.markDirty() }
+                            ),
+                            in: 5...30
+                        ) {
+                            Text("\(store.t("組字緩衝區長度：", "组字缓冲区长度：", "Composing Buffer Size:")) \(store.cantoBufferSize)")
+                        }
+
+                        PunctuationStylePicker(store: store, selection: $store.cantoPunctStyle)
+
+                        Toggle(store.t("動態學習詞頻與常用字排序", "动态学习词频与常用字排序", "Use Dynamic Frequency Learning"), isOn: Binding(
+                            get: { store.cantoDynamicFreq },
+                            set: { store.cantoDynamicFreq = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("按 Esc 清除整個組字區", "按 Esc 清除整个组字区", "Clear Composing Text with Esc"), isOn: Binding(
+                            get: { store.cantoEscClears },
+                            set: { store.cantoEscClears = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("按住 Shift 直接輸入大寫英文字母", "按住 Shift 直接输入大写英文字母", "Shift Always Commits Uppercase Letters"), isOn: Binding(
+                            get: { store.cantoShiftUppercase },
+                            set: { store.cantoShiftUppercase = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("選字後自動移動游標至下一詞", "选字后自动移动光标至下一词", "Move Cursor After Selection"), isOn: Binding(
+                            get: { store.cantoMoveCursor },
+                            set: { store.cantoMoveCursor = $0; store.markDirty() }
+                        ))
+                    }
+                    .padding(6)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
+
+// MARK: - Tab 3: Phonetic (SmartMandarin & TraditionalMandarin)
+
+struct PhoneticTabView: View {
+    @ObservedObject var store: PreferencesStore
+
+    private var layouts: [(String, String)] {
+        [
+            ("Standard", store.t("標準注音鍵盤 (大千)", "标准注音键盘 (大千)", "Standard (DaChien)")),
+            ("ETen", store.t("倚天鍵盤", "倚天键盘", "ETen")),
+            ("Hsu", store.t("許氏鍵盤", "许氏键盘", "Hsu")),
+            ("ETen26", store.t("倚天 26 鍵", "倚天 26 键", "ETen 26-Key")),
+            ("HanyuPinyin", store.t("漢語拼音", "汉语拼音", "Hanyu Pinyin"))
+        ]
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                GroupBox(store.t("鍵盤排列", "键盘排列", "Keyboard Layouts")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(store.t("智慧注音鍵盤：", "智慧注音键盘：", "Smart Phonetic Layout:"), selection: Binding(
+                            get: { store.smartBpmfLayout },
+                            set: { store.smartBpmfLayout = $0; store.markDirty() }
+                        )) {
+                            ForEach(layouts, id: \.0) { l in Text(l.1).tag(l.0) }
+                        }
+
+                        Picker(store.t("傳統注音鍵盤：", "传统注音键盘：", "Traditional Phonetic Layout:"), selection: Binding(
+                            get: { store.tradBpmfLayout },
+                            set: { store.tradBpmfLayout = $0; store.markDirty() }
+                        )) {
+                            ForEach(layouts, id: \.0) { l in Text(l.1).tag(l.0) }
+                        }
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.t("選字與行為", "选字与行为", "Selection & Behavior")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(store.t("選字鍵：", "选字键：", "Selection Keys:"))
+                            TextField("123456789", text: Binding(
+                                get: { store.smartSelKeys },
+                                set: { store.smartSelKeys = $0; store.markDirty() }
+                            ))
+                            .frame(width: 160)
+                        }
+
+                        Stepper(
+                            value: Binding(
+                                get: { store.smartBufferSize },
+                                set: { store.smartBufferSize = $0; store.markDirty() }
+                            ),
+                            in: 5...30
+                        ) {
+                            Text("\(store.t("組字緩衝區長度：", "组字缓冲区长度：", "Composing Buffer Size:")) \(store.smartBufferSize)")
+                        }
+
+                        Toggle(store.t("按空白鍵開啟候選字視窗", "按空格键开启候选字窗口", "Show Candidate List with Space"), isOn: Binding(
+                            get: { store.smartSpaceShowsCand },
+                            set: { store.smartSpaceShowsCand = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("按 Esc 清除組字區", "按 Esc 清除组字区", "Clear Composing Text with Esc"), isOn: Binding(
+                            get: { store.smartEscClears },
+                            set: { store.smartEscClears = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("Shift 直接輸入大寫字母", "Shift 直接输入大写字母", "Shift Always Commits Uppercase"), isOn: Binding(
+                            get: { store.smartShiftUppercase },
+                            set: { store.smartShiftUppercase = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("選字後自動移動游標", "选字后自动移动光标", "Move Cursor After Selection"), isOn: Binding(
+                            get: { store.smartMoveCursor },
+                            set: { store.smartMoveCursor = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("啟用注音文自動校正", "启用注音文自动校正", "Enable Bopomofo Correction"), isOn: Binding(
+                            get: { store.bopomofoCorrection },
+                            set: { store.bopomofoCorrection = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("傳統注音允許非 Big-5 擴展字集 (Unicode)", "传统注音允许非 Big-5 扩展字集 (Unicode)", "Allow Non-Big5 Extended Unicode Characters"), isOn: Binding(
+                            get: { store.tradAllowNonBig5 },
+                            set: { store.tradAllowNonBig5 = $0; store.markDirty() }
+                        ))
+                    }
+                    .padding(6)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
+
+// MARK: - Tab 4: Cangjie & Quick (Decoupled Gen 5 HK vs Gen 3)
+
+struct CangjieSimplexTabView: View {
+    @ObservedObject var store: PreferencesStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Picker(store.t("倉頡 / 速成世代：", "仓颉 / 速成世代：", "Cangjie / Quick Generation:"), selection: Binding(
+                    get: { store.cjGeneration },
+                    set: { store.switchCangjieGeneration(to: $0) }
+                )) {
+                    Text(store.t("第五代（香港標準）", "第五代（香港标准）", "5th Generation (Hong Kong)")).tag(5)
+                    Text(store.t("第三代（經典標準）", "第三代（经典标准）", "3rd Generation (Classic)")).tag(3)
+                }
+                .pickerStyle(.segmented)
+
+                GroupBox(store.cjGeneration == 5
+                    ? store.t("倉頡五代（香港）", "仓颉五代（香港）", "Cangjie 5 (HK)")
+                    : store.t("倉頡三代", "仓颉三代", "Cangjie 3")
+                ) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Toggle(store.t("達最大字根數時自動送出", "达最大字根数时自动送出", "Auto-Commit at Maximum Radical Length"), isOn: Binding(
+                            get: { store.cjCommitAtMax },
+                            set: { store.cjCommitAtMax = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("動態調整常用字排序", "动态调整常用字排序", "Use Dynamic Frequency"), isOn: Binding(
+                            get: { store.cjDynamicFreq },
+                            set: { store.cjDynamicFreq = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("邊打邊組字（即時顯示候選字）", "边打边组字（实时显示候选字）", "Compose While Typing"), isOn: Binding(
+                            get: { store.cjAutoCompose },
+                            set: { store.cjAutoCompose = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: Binding(
+                            get: { store.cjClearOnError },
+                            set: { store.cjClearOnError = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("啟用萬用字元查詢 (? 與 *)", "启用通配符查询 (? 与 *)", "Enable Wildcard Matching (? and *)"), isOn: Binding(
+                            get: { store.cjWildcard },
+                            set: { store.cjWildcard = $0; store.markDirty() }
+                        ))
+                        PunctuationStylePicker(store: store, selection: $store.cjPunctStyle)
+                        Toggle(store.t("允許非 Big-5 擴展字（含香港增補字符集）", "允许非 Big-5 扩展字（含香港增补字符集）", "Allow Non-Big5 Extended Characters (HKSCS / Unicode)"), isOn: Binding(
+                            get: { store.cjAllowNonBig5 },
+                            set: { store.cjAllowNonBig5 = $0; store.markDirty() }
+                        ))
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.cjGeneration == 5
+                    ? store.t("速成五代（香港）", "速成五代（香港）", "Quick 5 (HK)")
+                    : store.t("速成三代", "速成三代", "Quick 3")
+                ) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Toggle(store.t("動態調整常用字排序", "动态调整常用字排序", "Use Dynamic Frequency"), isOn: Binding(
+                            get: { store.simplexDynamicFreq },
+                            set: { store.simplexDynamicFreq = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("以空白鍵選出第一個候選字", "以空格键选出第一个候选字", "Use Space as First Candidate Selection Key"), isOn: Binding(
+                            get: { store.simplexSpaceFirst },
+                            set: { store.simplexSpaceFirst = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("邊打邊組字", "边打边组字", "Compose While Typing"), isOn: Binding(
+                            get: { store.simplexAutoCompose },
+                            set: { store.simplexAutoCompose = $0; store.markDirty() }
+                        ))
+                        Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: Binding(
+                            get: { store.simplexClearOnError },
+                            set: { store.simplexClearOnError = $0; store.markDirty() }
+                        ))
+                        PunctuationStylePicker(store: store, selection: $store.simplexPunctStyle)
+                        Toggle(store.t("允許非 Big-5 擴展字（含香港增補字符集）", "允许非 Big-5 扩展字（含香港增补字符集）", "Allow Non-Big5 Extended Characters (HKSCS / Unicode)"), isOn: Binding(
+                            get: { store.simplexAllowNonBig5 },
+                            set: { store.simplexAllowNonBig5 = $0; store.markDirty() }
+                        ))
+                    }
+                    .padding(6)
+                }
+            }
+            .padding(14)
+        }
+    }
+}
+
+// MARK: - Tab 5: Generic `.cin` Tables (Contextual G6 One-Handed Numpad Box ABOVE THE FOLD for 5-Stroke ONLY!)
+
+struct GenericTabView: View {
+    @ObservedObject var store: PreferencesStore
+
+    private var selectedInfo: KeyKeyCinTableInfo? {
+        store.genericModules.first(where: { $0.moduleId == store.selectedGenericId })
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            // Left list of built-in + custom .cin modules
+            VStack(alignment: .leading, spacing: 8) {
+                List(store.genericModules, id: \.moduleId, selection: Binding(
+                    get: { store.selectedGenericId },
+                    set: { if let id = $0 { store.selectGenericModule(id) } }
+                )) { mod in
+                    HStack {
+                        Text(mod.localizedName(uiLang: store.uiLang))
+                        Spacer()
+                        if !mod.isBuiltIn {
+                            Text(store.t("自訂", "自定义", "Custom"))
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .tag(mod.moduleId)
+                }
+                .listStyle(.bordered)
+
+                HStack {
+                    Button(store.t("匯入 .cin...", "导入 .cin...", "Import .cin...")) {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = []
+                        panel.allowsMultipleSelection = false
+                        panel.canChooseDirectories = false
+                        panel.message = store.t("選擇 OpenVanilla .cin 輸入法表格", "选择 OpenVanilla .cin 输入法表格", "Choose an OpenVanilla .cin table")
+                        if panel.runModal() == .OK, let url = panel.url {
+                            switch store.importCin(from: url.path) {
+                            case .success:
+                                store.genericImportError = ""
+                            case .failure(let err):
+                                store.genericImportError = err.message
+                            }
+                        }
+                    }
+                    Button(store.t("移除", "移除", "Remove")) {
+                        store.removeSelectedCustomCin()
+                    }
+                    .disabled(selectedInfo?.isBuiltIn ?? true)
+                }
+                if !store.genericImportError.isEmpty {
+                    Text(store.genericImportError)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+            }
+            .frame(width: 220)
+
+            // Right settings pane
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(selectedInfo?.localizedName(uiLang: store.uiLang) ?? store.selectedGenericId)
+                        .font(.headline)
+
+                    // STRICTLY SCOPED TO `Generic-stroke5-cin` ONLY — Placed ABOVE THE FOLD!
+                    if store.isSelectedGenericStroke5 {
+                        GroupBox(store.t("G6 數字鍵盤單手筆畫模式（五筆畫專用）", "G6 数字键盘单手笔画模式（五笔画专用）", "G6 One-Handed Numpad Mode (5-Stroke Only)")) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Toggle(store.t("啟用 G6 數字鍵盤單手操作 (NumPad 78945)", "启用 G6 数字键盘单手操作 (NumPad 78945)", "Enable G6 One-Handed Numpad Stroke Keys (NumPad 78945)"), isOn: Binding(
+                                    get: { store.genStroke5Numpad },
+                                    set: { store.genStroke5Numpad = $0; store.markDirty() }
+                                ))
+                                .fontWeight(.medium)
+
+                                Text(store.t(
+                                    "鍵位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊萬用字元  .=刪除/解鎖  0=鎖定候選（再按 1–9 選字）  +/*=下頁  -/÷=上頁  Enter=送出。\n字母區同時支援 hspnz、wsadz 與蘋果 jklui+o。",
+                                    "键位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊通配符  .=删除/解锁  0=锁定候选（再按 1–9 选字）  +/*=下页  -/÷=上页  Enter=送出。\n字母区同时支持 hspnz、wsadz 与苹果 jklui+o。",
+                                    "Keys: 7=一  8=丨  9=丿  4=丶  5=乛  6=＊ wildcard  .=Delete/Unlock  0=Lock list for 1–9  +/*=Next  -/÷=Prev  Enter=Commit.\nMain keyboard simultaneously supports hspnz, wsadz, and Apple jklui+o."
+                                ))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(6)
+                        }
+                    }
+
+                    GroupBox(store.t("基本設定", "基本设置", "Basic Settings")) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Stepper(
+                                value: Binding(
+                                    get: { store.genMaxLen },
+                                    set: { store.genMaxLen = $0; store.markDirty() }
+                                ),
+                                in: 1...64
+                            ) {
+                                Text("\(store.t("最大字根長度：", "最大字根长度：", "Maximum Radical Length:")) \(store.genMaxLen)")
+                            }
+                            PunctuationStylePicker(store: store, selection: $store.genPunctStyle)
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox(store.t("輸入與選字行為", "输入与选字行为", "Typing Behavior")) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Toggle(store.t("達最大字根數時自動送出", "达最大字根数时自动送出", "Auto-Commit at Maximum Radical Length"), isOn: Binding(
+                                get: { store.genCommitAtMax },
+                                set: { store.genCommitAtMax = $0; store.markDirty() }
+                            ))
+                            Toggle(store.t("動態常用字排序 (MRU)", "动态常用字排序 (MRU)", "Use Dynamic Frequency (MRU)"), isOn: Binding(
+                                get: { store.genDynamicFreq },
+                                set: { store.genDynamicFreq = $0; store.markDirty() }
+                            ))
+                            Toggle(store.t("組字錯誤時清除輸入緩衝區", "组字错误时清除输入缓冲区", "Clear Reading Buffer on Error"), isOn: Binding(
+                                get: { store.genClearOnError },
+                                set: { store.genClearOnError = $0; store.markDirty() }
+                            ))
+                            Toggle(store.t("邊打邊組字 (Compose While Typing)", "边打边组字 (Compose While Typing)", "Compose While Typing"), isOn: Binding(
+                                get: { store.genAutoCompose },
+                                set: { store.genAutoCompose = $0; store.markDirty() }
+                            ))
+                            Toggle(store.t("以空白鍵選出第一個候選字", "以空格键选出第一个候选字", "Use Space as First Candidate Selection Key"), isOn: Binding(
+                                get: { store.genSpaceFirst },
+                                set: { store.genSpaceFirst = $0; store.markDirty() }
+                            ))
+                        }
+                        .padding(6)
+                    }
+
+                    GroupBox(store.t("萬用字元", "通配符", "Wildcards")) {
+                        HStack(spacing: 16) {
+                            HStack {
+                                Text(store.t("單字萬用鍵：", "单字通配键：", "Match One:"))
+                                TextField("?", text: Binding(
+                                    get: { store.genMatchOne },
+                                    set: { store.genMatchOne = String($0.prefix(1)); store.markDirty() }
+                                ))
+                                .frame(width: 44)
+                            }
+                            HStack {
+                                Text(store.t("多字萬用鍵：", "多字通配键：", "Match Zero/More:"))
+                                TextField("*", text: Binding(
+                                    get: { store.genMatchMore },
+                                    set: { store.genMatchMore = String($0.prefix(1)); store.markDirty() }
+                                ))
+                                .frame(width: 44)
+                            }
+                        }
+                        .padding(6)
+                    }
+                }
+                .padding(.trailing, 8)
+            }
+        }
+        .padding(14)
+    }
+}

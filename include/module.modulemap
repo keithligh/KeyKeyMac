@@ -1,0 +1,4 @@
+module KeyKeyEngineFFI {
+    header "keykey_engine_ffi.h"
+    export *
+}

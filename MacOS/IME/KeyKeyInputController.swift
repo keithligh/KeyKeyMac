@@ -1,0 +1,552 @@
+import AppKit
+import InputMethodKit
+
+// MARK: - Native macOS InputMethodKit Controller (Offline IME Process — Zero Network Calls)
+
+@objc(KeyKeyInputController)
+public final class KeyKeyInputController: IMKInputController {
+    private var session: KeyKeySession?
+    private weak var currentClient: AnyObject?
+    private var wasComposing: Bool = false
+    private var lastCaretRect: NSRect = NSRect(x: 300, y: 400, width: 2, height: 18)
+
+    private var appDelegate: KeyKeyAppDelegate? {
+        return NSApp.delegate as? KeyKeyAppDelegate
+    }
+
+    private func ensureSession() -> KeyKeySession? {
+        if let s = session { return s }
+        guard let rt = appDelegate?.runtime else { return nil }
+        let s = rt.createSession()
+        session = s
+        return s
+    }
+
+    public override func recognizedEvents(_ sender: Any!) -> Int {
+        return Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue)
+    }
+
+    public override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        currentClient = sender as AnyObject?
+        guard let s = ensureSession() else { return }
+        s.runtime.checkAndReloadConfigIfNeeded(force: false, signaled: false)
+        s.activate()
+        appDelegate?.activeController = self
+        wirePanelCallbacks()
+        refreshFloatingBar()
+    }
+
+    public override func deactivateServer(_ sender: Any!) {
+        currentClient = sender as AnyObject?
+        if let s = session, s.isComposing {
+            let residue = s.flushResidueTextAndClear()
+            if !residue.isEmpty {
+                insertCommittedText(residue, client: sender)
+            } else if wasComposing {
+                clearMarkedText(client: sender)
+            }
+        } else if wasComposing {
+            clearMarkedText(client: sender)
+        }
+        wasComposing = false
+        // CRITICAL: Flushes dirty UserLearningCache bigrams & MRU to OVIMMandarinPackage/SmartMandarinUserData.db
+        session?.deactivate()
+        appDelegate?.hideTransientPanels()
+        if appDelegate?.activeController === self {
+            appDelegate?.activeController = nil
+        }
+        appDelegate?.scheduleDeactivateCleanup()
+        super.deactivateServer(sender)
+    }
+
+    public override func commitComposition(_ sender: Any!) {
+        currentClient = sender as AnyObject?
+        guard let s = session else { return }
+        if s.isComposing || wasComposing {
+            let residue = s.flushResidueTextAndClear()
+            if !residue.isEmpty {
+                insertCommittedText(residue, client: sender)
+            } else {
+                clearMarkedText(client: sender)
+            }
+            wasComposing = false
+            appDelegate?.candidatePanel.hide()
+            appDelegate?.floatingInputBuffer.hide()
+        }
+    }
+
+    public override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event = event else { return false }
+        currentClient = sender as AnyObject?
+        guard let s = ensureSession() else { return false }
+
+        if event.type == .keyUp {
+            return false
+        }
+
+        let input = MacKeyInput(event: event)
+        let isPureMod = input.isFlagsChanged && MacKeyTranslator.isPureModifierKeyCode(input.keyCode)
+
+        // Reverse-lookup tooltip (10s) survives bare modifier presses but dismisses immediately on any non-modifier keystroke
+        if !isPureMod {
+            appDelegate?.toolTipAndToast.dismissToolTip()
+        }
+
+        let snap = s.handleMacKey(input)
+
+        // Also dismiss active tooltip on handled standalone Shift-tap toggle
+        if isPureMod && snap.handled {
+            appDelegate?.toolTipAndToast.dismissToolTip()
+        }
+
+        if snap.openSymbolWindow {
+            appDelegate?.toolTipAndToast.dismissToolTip()
+            let rect = resolveCaretRect(client: sender)
+            appDelegate?.symbolPanel.toggle(
+                categories: s.runtime.symbolCategories(),
+                appearance: s.runtime.appearanceSettings,
+                caretRect: rect
+            )
+            return true
+        }
+
+        if snap.openPunctuationKeyboard {
+            appDelegate?.toolTipAndToast.dismissToolTip()
+            let rect = resolveCaretRect(client: sender)
+            appDelegate?.punctuationKeyboard.toggle(
+                appearance: s.runtime.appearanceSettings,
+                caretRect: rect
+            )
+            return true
+        }
+
+        applySnapshot(snap, client: sender)
+        return snap.handled
+    }
+
+    public func cancelPendingShiftTapFromGlobalClick() {
+        session?.cancelPendingShiftTap()
+    }
+
+    public func handleConfigReloadNotification() {
+        guard let s = session else { return }
+        s.runtime.checkConfigStampsNow(signaled: true)
+        refreshFloatingBar()
+    }
+
+    private func wirePanelCallbacks() {
+        guard let app = appDelegate else { return }
+        app.candidatePanel.onSelectPageIndex = { [weak self] idx in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.selectCandidate(pageLocalIndex: idx)
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.candidatePanel.onChangePage = { [weak self] next in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.changeCandidatePage(nextPage: next)
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.symbolPanel.onSelectSymbolText = { [weak self] text in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.commitDirectText(text)
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.symbolPanel.onPersistPage = { [weak self] page in
+            guard let self = self, let s = self.session else { return }
+            let plistPath = KeyKeyPlistStore.pathForModule(userDir: s.runtime.userDirectory)
+            if let handle = KeyKeyPlistHandle(path: plistPath, readIfExists: true) {
+                handle.setString("LastSymbolTablePage", "\(page)")
+                handle.write()
+            }
+        }
+        app.punctuationKeyboard.onSelectText = { [weak self] text in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.commitDirectText(text)
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.floatingBar.onCycleIM = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.cycleInputMethodWithToast()
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.floatingBar.onToggleAlpha = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.toggleAlphanumericModeWithToast()
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.floatingBar.onToggleFullWidth = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.toggleFullWidthModeWithToast()
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.floatingBar.onToggleSimplified = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            let snap = s.toggleSimplifiedChineseWithToast()
+            self.applySnapshot(snap, client: self.currentClient)
+        }
+        app.floatingBar.onToggleSymbols = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            self.appDelegate?.toolTipAndToast.dismissToolTip()
+            let rect = self.resolveCaretRect(client: self.currentClient)
+            self.appDelegate?.symbolPanel.toggle(
+                categories: s.runtime.symbolCategories(),
+                appearance: s.runtime.appearanceSettings,
+                caretRect: rect
+            )
+        }
+        app.floatingBar.onToggleKeyboard = { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            self.appDelegate?.toolTipAndToast.dismissToolTip()
+            let rect = self.resolveCaretRect(client: self.currentClient)
+            self.appDelegate?.punctuationKeyboard.toggle(
+                appearance: s.runtime.appearanceSettings,
+                caretRect: rect
+            )
+        }
+        app.floatingBar.onBuildMenu = { [weak self] in
+            return self?.menu() ?? NSMenu()
+        }
+        app.floatingBar.onPersistPosition = { [weak self] x, y in
+            guard let self = self, let s = self.session else { return }
+            let plistPath = KeyKeyPlistStore.pathForModule(userDir: s.runtime.userDirectory)
+            if let handle = KeyKeyPlistHandle(path: plistPath, readIfExists: true) {
+                handle.setString("FloatingBarPosX", "\(x)")
+                handle.setString("FloatingBarPosY", "\(y)")
+                handle.write()
+            }
+        }
+    }
+
+    private func applySnapshot(_ snap: KeyKeyStepSnapshot, client sender: Any?) {
+        guard let s = session, let app = appDelegate else { return }
+        let appearance = s.runtime.appearanceSettings
+
+        if !snap.committedText.isEmpty {
+            insertCommittedText(snap.committedText, client: sender)
+        }
+
+        if !snap.composingText.isEmpty {
+            if appearance.useFloatingInputBuffer {
+                if wasComposing {
+                    clearMarkedText(client: sender)
+                    wasComposing = false
+                }
+            } else {
+                setInlineMarkedText(snap, client: sender)
+                wasComposing = true
+            }
+        } else if wasComposing {
+            if snap.committedText.isEmpty {
+                clearMarkedText(client: sender)
+            }
+            wasComposing = false
+        }
+
+        var anchorRect = resolveCaretRect(client: sender)
+        if appearance.useFloatingInputBuffer && !snap.composingText.isEmpty {
+            anchorRect = app.floatingInputBuffer.update(snapshot: snap, appearance: appearance, caretRect: anchorRect)
+        } else {
+            app.floatingInputBuffer.hide()
+        }
+
+        if snap.candidateVisible && !snap.candidates.isEmpty {
+            app.candidatePanel.update(snapshot: snap, appearance: appearance, caretRect: anchorRect)
+        } else {
+            app.candidatePanel.hide()
+        }
+
+        if !snap.toolTipText.isEmpty {
+            app.toolTipAndToast.showToolTip(text: snap.toolTipText, caretRect: anchorRect, appearance: appearance)
+        }
+        if !snap.statusToastBody.isEmpty {
+            app.toolTipAndToast.showStatusToast(text: snap.statusToastBody, caretRect: anchorRect, appearance: appearance)
+        }
+
+        if snap.beep && appearance.playSoundOnTypingError {
+            NSSound.beep()
+        }
+        refreshFloatingBar()
+    }
+
+    private func insertCommittedText(_ text: String, client sender: Any?) {
+        guard let inputClient = sender as? IMKTextInput else { return }
+        inputClient.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    private func clearMarkedText(client sender: Any?) {
+        guard let inputClient = sender as? IMKTextInput else { return }
+        inputClient.setMarkedText(
+            "",
+            selectionRange: NSRange(location: 0, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+    }
+
+    private func setInlineMarkedText(_ snap: KeyKeyStepSnapshot, client sender: Any?) {
+        guard let inputClient = sender as? IMKTextInput else { return }
+        let nsLen = (snap.composingText as NSString).length
+        let attr = NSMutableAttributedString(string: snap.composingText)
+        let fullRange = NSRange(location: 0, length: nsLen)
+        attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: fullRange)
+
+        for hl in snap.solidHighlightRanges {
+            let st = max(0, min(hl.startUtf16, nsLen))
+            let ln = max(0, min(hl.lengthUtf16, nsLen - st))
+            if ln > 0 {
+                let r = NSRange(location: st, length: ln)
+                if let styleAttrs = mark(forStyle: Int(kTSMHiliteSelectedConvertedText), at: r) as? [NSAttributedString.Key: Any] {
+                    attr.addAttributes(styleAttrs, range: r)
+                }
+                attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: r)
+            }
+        }
+
+        if snap.readingRangeUtf16.lengthUtf16 > 0 {
+            let st = max(0, min(snap.readingRangeUtf16.startUtf16, nsLen))
+            let ln = max(0, min(snap.readingRangeUtf16.lengthUtf16, nsLen - st))
+            if ln > 0 {
+                let r = NSRange(location: st, length: ln)
+                attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: r)
+            }
+        }
+
+        let cursor = max(0, min(snap.cursorIndexUtf16, nsLen))
+        inputClient.setMarkedText(
+            attr,
+            selectionRange: NSRange(location: cursor, length: 0),
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+    }
+
+    private func resolveCaretRect(client sender: Any?) -> NSRect {
+        if let inputClient = sender as? IMKTextInput {
+            var lineRect = NSRect.zero
+            _ = inputClient.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineRect)
+            if lineRect.origin.x != 0 || lineRect.origin.y != 0 || lineRect.height > 0 {
+                lastCaretRect = lineRect
+                return lineRect
+            }
+            var actualRange = NSRange(location: NSNotFound, length: 0)
+            let rect = inputClient.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: &actualRange)
+            if rect.origin.x != 0 || rect.origin.y != 0 || rect.height > 0 {
+                lastCaretRect = rect
+                return rect
+            }
+        }
+        return lastCaretRect
+    }
+
+    public func refreshFloatingBar() {
+        guard let s = session, let app = appDelegate else { return }
+        let state = KeyKeyFloatingBarState(
+            imName: s.runtime.primaryInputMethodLocalizedName(),
+            isAlphanumeric: s.isAlphanumericMode(),
+            isFullWidth: s.isFullWidthMode,
+            isSimplified: s.runtime.isSimplifiedChineseEnabled(),
+            appearance: s.runtime.appearanceSettings
+        )
+        app.floatingBar.update(state: state)
+    }
+
+    // MARK: - Native macOS Input Method Menu Bar Menu
+
+    public override func menu() -> NSMenu! {
+        let m = NSMenu(title: "KeyKey")
+        guard let s = ensureSession() else { return m }
+        let cfg = s.runtime.appearanceSettings
+        let lang = cfg.uiLanguage
+        let primary = s.runtime.primaryInputMethod()
+
+        // Unsuppressed input methods
+        for im in s.runtime.availableInputMethods() where !im.suppressed {
+            let item = NSMenuItem(title: im.localizedName, action: #selector(menuSelectIM(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = im.identifier
+            item.state = (im.identifier == primary) ? .on : .off
+            m.addItem(item)
+        }
+
+        m.addItem(.separator())
+
+        // Chinese / English Mode (omitting `(Shift)` dynamically when Shift toggle is disabled)
+        if !cfg.capsLockAlphanumeric {
+            let alphaTitle = KeyKeyLocalization.alphanumericToggleMenuLabel(
+                lang: lang,
+                isAlphanumeric: s.isAlphanumericMode(),
+                ignoreShiftToggle: cfg.ignoreShiftToggle,
+                capsLockAlphanumeric: cfg.capsLockAlphanumeric
+            )
+            let alphaItem = NSMenuItem(title: alphaTitle, action: #selector(menuToggleAlpha(_:)), keyEquivalent: "")
+            alphaItem.target = self
+            m.addItem(alphaItem)
+        }
+
+        let widthTitle = KeyKeyLocalization.t(
+            lang,
+            zhHK: s.isFullWidthMode ? "切換至半形模式 (Shift+Space)" : "切換至全形模式 (Shift+Space)",
+            zhCN: s.isFullWidthMode ? "切换至半角模式 (Shift+Space)" : "切换至全角模式 (Shift+Space)",
+            en: s.isFullWidthMode ? "Switch to Half-Width (Shift+Space)" : "Switch to Full-Width (Shift+Space)"
+        )
+        let widthItem = NSMenuItem(title: widthTitle, action: #selector(menuToggleWidth(_:)), keyEquivalent: "")
+        widthItem.target = self
+        m.addItem(widthItem)
+
+        let simpItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "簡體中文輸出", zhCN: "简体中文输出", en: "Simplified Chinese Output"),
+            action: #selector(menuToggleSimplified(_:)),
+            keyEquivalent: ""
+        )
+        simpItem.target = self
+        simpItem.state = s.runtime.isSimplifiedChineseEnabled() ? .on : .off
+        m.addItem(simpItem)
+
+        m.addItem(.separator())
+
+        let symItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "符號與罐頭訊息表 (Ctrl+Opt+.)", zhCN: "符号与罐头讯息表 (Ctrl+Opt+.)", en: "Symbols & Snippets (Ctrl+Opt+.)"),
+            action: #selector(menuToggleSymbols(_:)),
+            keyEquivalent: ""
+        )
+        symItem.target = self
+        m.addItem(symItem)
+
+        let kbdItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "標點符號鍵盤 (Ctrl+Opt+,)", zhCN: "标点符号键盘 (Ctrl+Opt+,)", en: "Punctuation Keyboard (Ctrl+Opt+,)"),
+            action: #selector(menuToggleKeyboard(_:)),
+            keyEquivalent: ""
+        )
+        kbdItem.target = self
+        m.addItem(kbdItem)
+
+        // Reverse Lookup submenu
+        let revSubmenu = NSMenu()
+        let activeRev = s.runtime.activeReverseLookup()
+        let offRev = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "關閉反查", zhCN: "关闭反查", en: "Off"),
+            action: #selector(menuSelectReverseLookup(_:)),
+            keyEquivalent: ""
+        )
+        offRev.target = self
+        offRev.representedObject = ""
+        offRev.state = activeRev.isEmpty ? .on : .off
+        revSubmenu.addItem(offRev)
+        for im in s.runtime.availableInputMethods() {
+            let ri = NSMenuItem(title: im.localizedName, action: #selector(menuSelectReverseLookup(_:)), keyEquivalent: "")
+            ri.target = self
+            ri.representedObject = im.identifier
+            ri.state = (activeRev == im.identifier) ? .on : .off
+            revSubmenu.addItem(ri)
+        }
+        let revParent = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "反查編碼", zhCN: "反查编码", en: "Reverse Lookup"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        revParent.submenu = revSubmenu
+        m.addItem(revParent)
+
+        let floatItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "顯示浮動狀態列", zhCN: "显示浮动状态栏", en: "Show Floating Status Bar"),
+            action: #selector(menuToggleFloatingBar(_:)),
+            keyEquivalent: ""
+        )
+        floatItem.target = self
+        floatItem.state = cfg.showFloatingBar ? .on : .off
+        m.addItem(floatItem)
+
+        m.addItem(.separator())
+
+        let updateItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "檢查更新...", zhCN: "检查更新...", en: "Check for Updates..."),
+            action: #selector(menuOpenUpdates(_:)),
+            keyEquivalent: ""
+        )
+        updateItem.target = self
+        m.addItem(updateItem)
+
+        let prefsItem = NSMenuItem(
+            title: KeyKeyLocalization.t(lang, zhHK: "偏好設定...", zhCN: "偏好设置...", en: "Preferences..."),
+            action: #selector(menuOpenPreferences(_:)),
+            keyEquivalent: ""
+        )
+        prefsItem.target = self
+        m.addItem(prefsItem)
+
+        return m
+    }
+
+    @objc private func menuSelectIM(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let snap = s.selectInputMethodWithToast(id)
+        applySnapshot(snap, client: currentClient)
+    }
+
+    @objc private func menuToggleAlpha(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let snap = s.toggleAlphanumericModeWithToast()
+        applySnapshot(snap, client: currentClient)
+    }
+
+    @objc private func menuToggleWidth(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let snap = s.toggleFullWidthModeWithToast()
+        applySnapshot(snap, client: currentClient)
+    }
+
+    @objc private func menuToggleSimplified(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let snap = s.toggleSimplifiedChineseWithToast()
+        applySnapshot(snap, client: currentClient)
+    }
+
+    @objc private func menuToggleSymbols(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let rect = resolveCaretRect(client: currentClient)
+        appDelegate?.symbolPanel.toggle(
+            categories: s.runtime.symbolCategories(),
+            appearance: s.runtime.appearanceSettings,
+            caretRect: rect
+        )
+    }
+
+    @objc private func menuToggleKeyboard(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        let rect = resolveCaretRect(client: currentClient)
+        appDelegate?.punctuationKeyboard.toggle(appearance: s.runtime.appearanceSettings, caretRect: rect)
+    }
+
+    @objc private func menuSelectReverseLookup(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let s = session else { return }
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        s.runtime.setReverseLookup(id)
+    }
+
+    @objc private func menuToggleFloatingBar(_ sender: NSMenuItem) {
+        guard let s = session else { return }
+        let nextShow = !s.runtime.appearanceSettings.showFloatingBar
+        let plistPath = KeyKeyPlistStore.pathForModule(userDir: s.runtime.userDirectory)
+        if let handle = KeyKeyPlistHandle(path: plistPath, readIfExists: true) {
+            handle.setString("ShouldShowFloatingBar", nextShow ? "true" : "false")
+            handle.write()
+        }
+        s.runtime.checkConfigStampsNow(signaled: true)
+        refreshFloatingBar()
+    }
+
+    @objc private func menuOpenPreferences(_ sender: NSMenuItem) {
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        appDelegate?.launchPreferencesApp(tab: nil)
+    }
+
+    @objc private func menuOpenUpdates(_ sender: NSMenuItem) {
+        appDelegate?.toolTipAndToast.dismissToolTip()
+        appDelegate?.launchPreferencesApp(tab: "update")
+    }
+}
