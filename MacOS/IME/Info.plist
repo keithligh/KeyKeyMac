@@ -28,7 +28,7 @@
     <string>KeyKeyInputController</string>
     <key>InputMethodServerDelegateClass</key>
     <string>KeyKeyInputController</string>
-    <key>LSBackgroundOnly</key>
+    <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
@@ -38,6 +38,10 @@
     <string>Copyright © 2026 Keith Li. MIT License.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>TICapsLockLanguageSwitchCapable</key>
+    <true/>
+    <key>TISIconIsTemplate</key>
+    <true/>
     <key>TISInputSourceID</key>
     <string>com.keithli.inputmethod.KeyKey</string>
     <key>TISIntendedLanguage</key>
@@ -49,5 +53,39 @@
     </array>
     <key>tsInputMethodIconFileKey</key>
     <string>KeyKeyMenuTemplate.pdf</string>
+    <key>ComponentInputModeDict</key>
+    <dict>
+        <key>tsInputModeListKey</key>
+        <dict>
+            <key>com.keithli.inputmethod.KeyKey.Main</key>
+            <dict>
+                <key>TISInputSourceID</key>
+                <string>com.keithli.inputmethod.KeyKey.Main</string>
+                <key>TISIntendedLanguage</key>
+                <string>zh-Hant</string>
+                <key>tsInputModeCharacterRepertoireKey</key>
+                <array>
+                    <string>Hant</string>
+                    <string>Hans</string>
+                </array>
+                <key>tsInputModeDefaultStateKey</key>
+                <true/>
+                <key>tsInputModeIsVisibleKey</key>
+                <true/>
+                <key>tsInputModeMenuIconFileKey</key>
+                <string>KeyKeyMenuTemplate.pdf</string>
+                <key>tsInputModePaletteIconFileKey</key>
+                <string>KeyKeyMenuTemplate.pdf</string>
+                <key>tsInputModePrimaryInScriptKey</key>
+                <true/>
+                <key>tsInputModeScriptKey</key>
+                <string>smTradChinese</string>
+            </dict>
+        </dict>
+        <key>tsVisibleInputModeOrderedArrayKey</key>
+        <array>
+            <string>com.keithli.inputmethod.KeyKey.Main</string>
+        </array>
+    </dict>
 </dict>
 </plist>

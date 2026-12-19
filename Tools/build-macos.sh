@@ -196,6 +196,7 @@ swiftc -O -sdk "$SDK_PATH" \
   -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
   "${SHARED_SRCS[@]}" \
   "$ROOT_DIR/MacOS/IME/ToolTipAndToastPanel.swift" \
+  "$ROOT_DIR/MacOS/IME/FloatingBarPanel.swift" \
   "$ROOT_DIR/MacOS/Tests/KeyKeyMacTests.swift" \
   "$UNIV_DIR/libkeykey_engine.a" \
   -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit \
@@ -209,8 +210,13 @@ if [[ "$INSTALL_USER" -eq 1 ]]; then
   rm -rf "$HOME/Library/Input Methods/KeyKey.app"
   cp -R "$APP_BUNDLE" "$HOME/Library/Input Methods/KeyKey.app"
   killall KeyKey 2>/dev/null || true
-  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --register-input-source || true
-  echo "Installed and registered $HOME/Library/Input Methods/KeyKey.app"
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "$LSREGISTER" ]]; then
+    "$LSREGISTER" -f -R -trusted "$HOME/Library/Input Methods/KeyKey.app" || true
+  fi
+  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --register-input-source --select || true
+  /usr/bin/open -g "$HOME/Library/Input Methods/KeyKey.app" || true
+  echo "Installed, registered, and launched $HOME/Library/Input Methods/KeyKey.app"
 fi
 
 if [[ "$MAKE_PACKAGES" -eq 1 ]]; then

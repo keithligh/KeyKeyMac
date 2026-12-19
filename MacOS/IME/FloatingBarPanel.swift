@@ -185,6 +185,9 @@ public final class KeyKeyFloatingBarController {
     public var onBuildMenu: (() -> NSMenu)?
     public var onPersistPosition: ((Int, Int) -> Void)?
 
+    public var isVisible: Bool { panel?.isVisible ?? false }
+    public var currentFrame: NSRect { panel?.frame ?? .zero }
+
     public init() {}
 
     private func ensurePanel() {
@@ -196,6 +199,9 @@ public final class KeyKeyFloatingBarController {
             defer: false
         )
         p.level = .statusBar
+        p.isFloatingPanel = true
+        p.becomesKeyOnlyIfNeeded = true
+        p.canHide = false
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
@@ -235,7 +241,9 @@ public final class KeyKeyFloatingBarController {
 
         var origin = panel.frame.origin
         if !hasPositioned {
-            let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let screen = NSScreen.main?.visibleFrame
+                ?? NSScreen.screens.first?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             if state.appearance.floatingBarPosX >= 0 && state.appearance.floatingBarPosY >= 0 {
                 origin = NSPoint(
                     x: max(screen.minX + 8, min(CGFloat(state.appearance.floatingBarPosX), screen.maxX - size.width - 8)),

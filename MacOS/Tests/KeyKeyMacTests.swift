@@ -379,6 +379,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             if let plistData = try? Data(contentsOf: plistURL),
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
+                expect((plistObj["LSUIElement"] as? Bool) == true, "S12: KeyKey.app Info.plist uses LSUIElement = true (allows NSPanel Floating Bar)")
+                expect(plistObj["LSBackgroundOnly"] == nil, "S12: KeyKey.app Info.plist omits LSBackgroundOnly (would prohibit NSPanel windows)")
+                expect((plistObj["TISIconIsTemplate"] as? Bool) == true, "S12: KeyKey.app Info.plist marks menu bar icon as monochrome template")
+                expect((plistObj["TICapsLockLanguageSwitchCapable"] as? Bool) == true, "S12: KeyKey.app Info.plist declares TICapsLockLanguageSwitchCapable = true")
+                expect(plistObj["ComponentInputModeDict"] != nil, "S12: KeyKey.app Info.plist declares ComponentInputModeDict for selectable Traditional Chinese mode")
                 expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
                 expect(!plistContainsForbiddenBrand(plistObj), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
 
@@ -400,6 +405,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     let isKeyKey = (dict["CFBundleName"] as? String) == "KeyKey"
                         && (dict["CFBundleDisplayName"] as? String) == "KeyKey"
                         && (dict["com.keithli.inputmethod.KeyKey"] as? String) == "KeyKey"
+                        && (dict["com.keithli.inputmethod.KeyKey.Main"] as? String) == "KeyKey"
                     expect(isKeyKey && !plistContainsForbiddenBrand(dict),
                            "S12: \(loc)/InfoPlist.strings uses clean upstream 'KeyKey' branding")
                 } else {
@@ -416,6 +422,58 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 expect(false, "S12: UTF-16 InfoPlist.strings parseable")
             }
         }
+
+        // Floating Status Bar panel lifecycle & mini-mode layout verification
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let fbCtrl = KeyKeyFloatingBarController()
+        var fbApp = KeyKeyAppearanceSettings()
+        fbApp.showFloatingBar = true
+        fbApp.floatingBarMiniMode = false
+        fbCtrl.update(state: KeyKeyFloatingBarState(
+            imName: "智慧粵語",
+            isAlphanumeric: false,
+            isFullWidth: false,
+            isSimplified: false,
+            appearance: fbApp
+        ))
+        let fullWidth = fbCtrl.currentFrame.width
+        expect(fbCtrl.isVisible && fbCtrl.currentFrame.height == 32 && fullWidth > 200,
+               "S12: FloatingBarController shows non-activating panel at expected size (w=\(fullWidth), h=\(fbCtrl.currentFrame.height))")
+
+        fbApp.floatingBarMiniMode = true
+        fbCtrl.update(state: KeyKeyFloatingBarState(
+            imName: "智慧粵語",
+            isAlphanumeric: false,
+            isFullWidth: false,
+            isSimplified: false,
+            appearance: fbApp
+        ))
+        let miniWidth = fbCtrl.currentFrame.width
+        expect(fbCtrl.isVisible && miniWidth < fullWidth,
+               "S12: FloatingBarController mini mode compacts width (\(miniWidth) < \(fullWidth))")
+
+        fbApp.showFloatingBar = false
+        fbCtrl.update(state: KeyKeyFloatingBarState(
+            imName: "智慧粵語",
+            isAlphanumeric: false,
+            isFullWidth: false,
+            isSimplified: false,
+            appearance: fbApp
+        ))
+        expect(!fbCtrl.isVisible, "S12: FloatingBarController hides panel when showFloatingBar is false")
+
+        fbApp.showFloatingBar = true
+        fbCtrl.update(state: KeyKeyFloatingBarState(
+            imName: "智慧粵語",
+            isAlphanumeric: true,
+            isFullWidth: true,
+            isSimplified: true,
+            appearance: fbApp
+        ))
+        expect(fbCtrl.isVisible, "S12: FloatingBarController re-shows panel when re-enabled")
+        fbCtrl.hide()
+        expect(!fbCtrl.isVisible, "S12: FloatingBarController hides panel on explicit hide()")
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")

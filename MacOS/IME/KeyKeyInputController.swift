@@ -32,6 +32,10 @@ public final class KeyKeyInputController: IMKInputController {
         guard let s = ensureSession() else { return }
         s.runtime.checkAndReloadConfigIfNeeded(force: false, signaled: false)
         s.activate()
+        if let idle = appDelegate?.idleSession {
+            s.setAlphanumericMode(idle.isAlphanumericMode())
+            s.setFullWidthMode(idle.isFullWidthMode)
+        }
         appDelegate?.activeController = self
         wirePanelCallbacks()
         refreshFloatingBar()
@@ -50,12 +54,15 @@ public final class KeyKeyInputController: IMKInputController {
             clearMarkedText(client: sender)
         }
         wasComposing = false
+        syncStateToIdleSession()
         // CRITICAL: Flushes dirty UserLearningCache bigrams & MRU to OVIMMandarinPackage/SmartMandarinUserData.db
         session?.deactivate()
         appDelegate?.hideTransientPanels()
         if appDelegate?.activeController === self {
             appDelegate?.activeController = nil
+            appDelegate?.restoreIdleFloatingBarCallbacks()
         }
+        currentClient = nil
         appDelegate?.scheduleDeactivateCleanup()
         super.deactivateServer(sender)
     }
@@ -337,8 +344,15 @@ public final class KeyKeyInputController: IMKInputController {
         return lastCaretRect
     }
 
+    private func syncStateToIdleSession() {
+        guard let s = session, let idle = appDelegate?.idleSession else { return }
+        idle.setAlphanumericMode(s.isAlphanumericMode())
+        idle.setFullWidthMode(s.isFullWidthMode)
+    }
+
     public func refreshFloatingBar() {
         guard let s = session, let app = appDelegate else { return }
+        syncStateToIdleSession()
         let state = KeyKeyFloatingBarState(
             imName: s.runtime.primaryInputMethodLocalizedName(),
             isAlphanumeric: s.isAlphanumericMode(),
