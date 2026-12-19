@@ -89,7 +89,7 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 ### How to Update & Clean Uninstall
 
 - **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
-- **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `./Packaging/macOS/Uninstall KeyKeyMac.command`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `/Library/Input Methods/KeyKey.app` and `~/Library/Input Methods/KeyKey.app`, forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
+- **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `/Library/Input Methods/KeyKey.app` and `~/Library/Input Methods/KeyKey.app`, forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
 
 ---
 

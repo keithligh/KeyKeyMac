@@ -11,10 +11,25 @@ if [ -d "$APP_PATH" ]; then
     xattr -dr com.apple.quarantine "$APP_PATH" >/dev/null 2>&1 || true
 fi
 
-# Register and enable com.keithli.inputmethod.KeyKey for the active graphical console user
+# Reconcile any stale per-user shadow bundle and register/enable system KeyKey.app for the active graphical console user
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ "$CONSOLE_USER" != "_mbsetupuser" ]; then
     CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+    CONSOLE_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
+    if [ -z "$CONSOLE_HOME" ] && [ -d "/Users/$CONSOLE_USER" ]; then
+        CONSOLE_HOME="/Users/$CONSOLE_USER"
+    fi
+    USER_IM_DIR="$CONSOLE_HOME/Library/Input Methods"
+    USER_APP="$USER_IM_DIR/KeyKey.app"
+    SYS_IM_REAL="$(cd -P "/Library/Input Methods" 2>/dev/null && pwd -P || echo "/Library/Input Methods")"
+    USER_IM_REAL="$(cd -P "$USER_IM_DIR" 2>/dev/null && pwd -P || true)"
+    if [ -n "$CONSOLE_HOME" ] && [ "$CONSOLE_HOME" != "/" ] && [ -n "$USER_IM_REAL" ] && [ "$USER_IM_REAL" != "$SYS_IM_REAL" ] && [ -d "$USER_APP" ] && [ ! "$USER_APP" -ef "$APP_PATH" ]; then
+        if [ -n "$CONSOLE_UID" ] && [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then
+            launchctl asuser "$CONSOLE_UID" sudo -H -u "$CONSOLE_USER" \
+                "$USER_APP/Contents/MacOS/KeyKey" --unregister-input-source >/dev/null 2>&1 || true
+        fi
+        rm -rf "$USER_APP" >/dev/null 2>&1 || true
+    fi
     if [ -n "$CONSOLE_UID" ] && [ -x "$APP_PATH/Contents/MacOS/KeyKey" ]; then
         launchctl asuser "$CONSOLE_UID" sudo -H -u "$CONSOLE_USER" \
             "$APP_PATH/Contents/MacOS/KeyKey" --register-input-source >/dev/null 2>&1 || true

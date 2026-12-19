@@ -26,7 +26,29 @@ mkdir -p "$BUILD_DIR/data"
 ln -sfn "$ROOT_DIR/Databases" "$BUILD_DIR/data/Databases"
 
 # Scrub local build-machine paths from Rust & Swift release Mach-O binaries
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${ROOT_DIR}=keykeymac --remap-path-prefix=${HOME}/.cargo=cargo --remap-path-prefix=${HOME}/.rustup=rustup"
+# Use CARGO_ENCODED_RUSTFLAGS (0x1f unit-separated) so paths with spaces never split in Cargo.
+CARGO_SEP="$(printf '\037')"
+REMAP_ENCODED="--remap-path-prefix=${ROOT_DIR}=keykeymac${CARGO_SEP}--remap-path-prefix=${HOME}/.cargo=cargo${CARGO_SEP}--remap-path-prefix=${HOME}/.rustup=rustup"
+if [[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
+  export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS}${CARGO_SEP}${REMAP_ENCODED}"
+elif [[ -n "${RUSTFLAGS:-}" ]]; then
+  EXISTING_ENCODED=""
+  IFS=$' \t\n' read -r -a RUSTFLAGS_ARR <<< "$RUSTFLAGS"
+  for tok in "${RUSTFLAGS_ARR[@]}"; do
+    if [[ -n "$EXISTING_ENCODED" ]]; then
+      EXISTING_ENCODED="${EXISTING_ENCODED}${CARGO_SEP}${tok}"
+    else
+      EXISTING_ENCODED="$tok"
+    fi
+  done
+  if [[ -n "$EXISTING_ENCODED" ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="${EXISTING_ENCODED}${CARGO_SEP}${REMAP_ENCODED}"
+  else
+    export CARGO_ENCODED_RUSTFLAGS="$REMAP_ENCODED"
+  fi
+else
+  export CARGO_ENCODED_RUSTFLAGS="$REMAP_ENCODED"
+fi
 
 echo "=== [1/7] Running Rust Unit Tests (EngineRust) ==="
 "$CARGO_BIN" test --manifest-path "$ROOT_DIR/EngineRust/Cargo.toml"

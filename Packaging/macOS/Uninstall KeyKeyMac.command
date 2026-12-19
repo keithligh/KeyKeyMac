@@ -6,6 +6,7 @@ set -euo pipefail
 
 QUIET=0
 PURGE_USER_DATA=0
+SELF_TEST_REQUESTED=0
 SELF_TEST_DIR=""
 
 while [[ $# -gt 0 ]]; do
@@ -13,7 +14,12 @@ while [[ $# -gt 0 ]]; do
     --quiet) QUIET=1; shift ;;
     --purge-user-data) PURGE_USER_DATA=1; shift ;;
     --self-test)
-      SELF_TEST_DIR="${2:-}"
+      SELF_TEST_REQUESTED=1
+      if [[ $# -lt 2 ]] || [[ -z "${2:-}" ]]; then
+        echo "[ERROR] --self-test requires a non-empty target directory." >&2
+        exit 2
+      fi
+      SELF_TEST_DIR="$2"
       shift 2
       ;;
     *)
@@ -87,12 +93,19 @@ run_uninstall() {
   rm -rf "$tmp_root"/KeyKeyMac-Update-* 2>/dev/null || true
 }
 
-if [[ -n "$SELF_TEST_DIR" ]]; then
-  rm -rf "$SELF_TEST_DIR"
-  MOCK_SYS="$SELF_TEST_DIR/SystemInputMethods/KeyKey.app"
-  MOCK_USER="$SELF_TEST_DIR/UserInputMethods/KeyKey.app"
-  MOCK_DATA="$SELF_TEST_DIR/AppSupport/KeyKey"
-  MOCK_TMP="$SELF_TEST_DIR/Tmp"
+if [[ "$SELF_TEST_REQUESTED" -eq 1 ]]; then
+  if [[ -z "$SELF_TEST_DIR" ]]; then
+    echo "[ERROR] --self-test requires a non-empty target directory." >&2
+    exit 2
+  fi
+  mkdir -p "$SELF_TEST_DIR"
+  WORK_DIR="$(mktemp -d "${SELF_TEST_DIR%/}/keykeymac-selftest.XXXXXX")"
+  trap 'rm -rf "$WORK_DIR"' EXIT
+
+  MOCK_SYS="$WORK_DIR/SystemInputMethods/KeyKey.app"
+  MOCK_USER="$WORK_DIR/UserInputMethods/KeyKey.app"
+  MOCK_DATA="$WORK_DIR/AppSupport/KeyKey"
+  MOCK_TMP="$WORK_DIR/Tmp"
 
   mkdir -p "$MOCK_SYS/Contents/MacOS" "$MOCK_USER/Contents/MacOS" "$MOCK_DATA" "$MOCK_TMP/KeyKeyMac-Update-1234"
   touch "$MOCK_DATA/com.keykeywin.KeyKey.plist" "$MOCK_TMP/KeyKeyMac-Update-1234/KeyKeyMac-1.0.16.pkg"
@@ -124,7 +137,8 @@ if [[ -n "$SELF_TEST_DIR" ]]; then
     exit 1
   fi
 
-  rm -rf "$SELF_TEST_DIR"
+  rm -rf "$WORK_DIR"
+  trap - EXIT
   echo "[PASS] Uninstall KeyKeyMac.command --self-test passed (exercised real run_uninstall preserve & purge paths)."
   exit 0
 fi

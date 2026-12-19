@@ -354,23 +354,66 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let pdfHeader = String(data: pdfData.prefix(5), encoding: .ascii) ?? ""
         expect(pdfOk && pdfData.count > 200 && pdfHeader == "%PDF-", "S12: Menu bar template PDF renders valid vector PDF (\(pdfData.count) bytes)")
 
+        func plistContainsForbiddenBrand(_ value: Any) -> Bool {
+            if let s = value as? String {
+                return s.contains("奇摩") || s.localizedCaseInsensitiveContains("yahoo")
+            }
+            if let dict = value as? [String: Any] {
+                for (k, v) in dict {
+                    if plistContainsForbiddenBrand(k) || plistContainsForbiddenBrand(v) {
+                        return true
+                    }
+                }
+            } else if let arr = value as? [Any] {
+                for elem in arr {
+                    if plistContainsForbiddenBrand(elem) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         if let appPath = appBundlePath {
             let plistURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Info.plist")
             if let plistData = try? Data(contentsOf: plistURL),
-               let plistObj = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
-               let plistRaw = String(data: plistData, encoding: .utf8) {
+               let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
                 expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
-                expect(!plistRaw.contains("奇摩") && !plistRaw.localizedCaseInsensitiveContains("yahoo"), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
+                expect(!plistContainsForbiddenBrand(plistObj), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
+
+                // Verify format-independence on binary bplist00 representation as well
+                if let binData = try? PropertyListSerialization.data(fromPropertyList: plistObj, format: .binary, options: 0),
+                   let binObj = try? PropertyListSerialization.propertyList(from: binData, options: [], format: nil) as? [String: Any] {
+                    expect(!plistContainsForbiddenBrand(binObj), "S12: Binary bplist00 Info.plist audit decodes cleanly without UTF-8 assumption")
+                } else {
+                    expect(false, "S12: Binary bplist00 roundtrip succeeded")
+                }
             } else {
                 expect(false, "S12: KeyKey.app Info.plist readable")
             }
 
             for loc in ["en.lproj", "zh-Hant.lproj", "zh-Hans.lproj"] {
                 let strURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/\(loc)/InfoPlist.strings")
-                let content = (try? String(contentsOf: strURL, encoding: .utf8)) ?? ""
-                expect(content.contains("\"KeyKey\"") && !content.contains("奇摩") && !content.localizedCaseInsensitiveContains("yahoo"),
-                       "S12: \(loc)/InfoPlist.strings uses clean upstream 'KeyKey' branding")
+                if let strData = try? Data(contentsOf: strURL),
+                   let dict = try? PropertyListSerialization.propertyList(from: strData, options: [], format: nil) as? [String: Any] {
+                    let isKeyKey = (dict["CFBundleName"] as? String) == "KeyKey"
+                        && (dict["CFBundleDisplayName"] as? String) == "KeyKey"
+                        && (dict["com.keithli.inputmethod.KeyKey"] as? String) == "KeyKey"
+                    expect(isKeyKey && !plistContainsForbiddenBrand(dict),
+                           "S12: \(loc)/InfoPlist.strings uses clean upstream 'KeyKey' branding")
+                } else {
+                    expect(false, "S12: \(loc)/InfoPlist.strings parseable via PropertyListSerialization")
+                }
+            }
+
+            // Verify UTF-16 InfoPlist.strings decodes cleanly via PropertyListSerialization
+            if let utf16Data = "\"CFBundleName\" = \"KeyKey\";\n".data(using: .utf16),
+               let utf16Dict = try? PropertyListSerialization.propertyList(from: utf16Data, options: [], format: nil) as? [String: Any] {
+                expect((utf16Dict["CFBundleName"] as? String) == "KeyKey" && !plistContainsForbiddenBrand(utf16Dict),
+                       "S12: UTF-16 InfoPlist.strings decodes cleanly without UTF-8 assumption")
+            } else {
+                expect(false, "S12: UTF-16 InfoPlist.strings parseable")
             }
         }
     }
