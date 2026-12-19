@@ -280,12 +280,29 @@ public enum KeyKeyPlistStore {
 }
 
 public enum KeyKeyBundleDeployer {
+    private static func copyToSameVolumeSibling(_ stagedURL: URL, in parentURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let siblingURL = parentURL.appendingPathComponent(".KeyKey.deploy.\(getpid()).\(UUID().uuidString)")
+        do {
+            try fm.copyItem(at: stagedURL, to: siblingURL)
+            return siblingURL
+        } catch {
+            try? fm.removeItem(at: siblingURL)
+            throw error
+        }
+    }
+
     /// Atomically deploys a fully prepared `.app` bundle from a staging path to `targetPath`
     /// using Darwin's single-transaction `renamex_np(..., RENAME_SWAP)` when `targetPath`
-    /// already exists. Because `~/Library/Input Methods/KeyKey.app` never ceases to exist even
-    /// momentarily, running apps watching via `HIToolbox!InputSourceFSEventCallback` cannot
-    /// observe `InputSourceCacheIndex == -1` and poison `sInputSourceList` with memoized
-    /// `IsSelectCapable = kCFBooleanFalse`.
+    /// already exists. When staging resides on a different volume (`EXDEV`), the staged bundle
+    /// is first copied into a same-volume sibling beside `targetPath` so both fresh installs
+    /// and in-place upgrades complete atomically on APFS/HFS+ without any disappearance window
+    /// where running apps watching via `HIToolbox!InputSourceFSEventCallback` could observe
+    /// `InputSourceCacheIndex == -1` and memoize `IsSelectCapable = kCFBooleanFalse`.
+    /// Only when the target filesystem itself rejects `RENAME_SWAP` (`ENOTSUP` / `EINVAL`,
+    /// where the kernel provides no atomic directory-swap primitive) does this fall back to
+    /// `FileManager.replaceItemAt` for crash-safe replacement; all other `renamex_np` errors
+    /// fail immediately without disturbing `targetPath`.
     public static func deployBundleAtomically(stagedPath: String, targetPath: String) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: stagedPath) else {
@@ -306,7 +323,27 @@ public enum KeyKeyBundleDeployer {
             if Darwin.renamex_np(stagedPath, targetPath, UInt32(RENAME_SWAP)) == 0 {
                 return
             }
-            _ = try fm.replaceItemAt(targetURL, withItemAt: stagedURL)
+            let swapErr = errno
+            if swapErr == ENOTSUP || swapErr == EINVAL {
+                _ = try fm.replaceItemAt(targetURL, withItemAt: stagedURL)
+                return
+            }
+            guard swapErr == EXDEV else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(swapErr))
+            }
+            // Cross-volume staging: copy beside the target first so the swap stays one same-volume
+            // transaction and the existing bundle never disappears on APFS/HFS+.
+            let siblingURL = try copyToSameVolumeSibling(stagedURL, in: parentURL)
+            defer { try? fm.removeItem(at: siblingURL) }
+            if Darwin.renamex_np(siblingURL.path, targetPath, UInt32(RENAME_SWAP)) != 0 {
+                let siblingSwapErr = errno
+                if siblingSwapErr == ENOTSUP || siblingSwapErr == EINVAL {
+                    _ = try fm.replaceItemAt(targetURL, withItemAt: siblingURL)
+                } else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(siblingSwapErr))
+                }
+            }
+            try? fm.removeItem(at: stagedURL)
             return
         }
 
@@ -316,20 +353,14 @@ public enum KeyKeyBundleDeployer {
 
         let errCode = errno
         if errCode == EXDEV {
-            let siblingURL = parentURL.appendingPathComponent(".KeyKey.deploy.\(getpid()).\(UUID().uuidString)")
-            do {
-                try fm.copyItem(at: stagedURL, to: siblingURL)
-                if Darwin.rename(siblingURL.path, targetPath) == 0 {
-                    try? fm.removeItem(at: stagedURL)
-                    return
-                }
-                let renameErr = errno
-                try? fm.removeItem(at: siblingURL)
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErr))
-            } catch {
-                try? fm.removeItem(at: siblingURL)
-                throw error
+            let siblingURL = try copyToSameVolumeSibling(stagedURL, in: parentURL)
+            if Darwin.rename(siblingURL.path, targetPath) == 0 {
+                try? fm.removeItem(at: stagedURL)
+                return
             }
+            let renameErr = errno
+            try? fm.removeItem(at: siblingURL)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErr))
         }
 
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(errCode))

@@ -478,10 +478,10 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         expect(fbCtrl.isVisible && fbCtrl.currentFrame.height == 32 && fullWidth > 200,
                "S12: FloatingBarController shows non-activating panel at expected size (w=\(fullWidth), h=\(fbCtrl.currentFrame.height))")
         expect(fbCtrl.panelStyleMask.contains(.nonactivatingPanel)
-            && fbCtrl.panelStyleMask.contains(.borderless)
+            && fbCtrl.panelStyleMask.isDisjoint(with: [.titled, .closable, .miniaturizable, .resizable])
             && !fbCtrl.panelHidesOnDeactivate
             && fbCtrl.panelCollectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]),
-               "S12: FloatingBarController NSPanel enforces .borderless/.nonactivatingPanel, hidesOnDeactivate=false, and all-Spaces/stationary/ignoresCycle flags")
+               "S12: FloatingBarController NSPanel enforces .nonactivatingPanel with no title/close/miniaturize/resize decorations, hidesOnDeactivate=false, and all-Spaces/stationary/ignoresCycle flags")
         expect(fbCtrl.panelLevel == .statusBar,
                "S12: FloatingBarController NSPanel preserves .statusBar level (\(fbCtrl.panelLevel.rawValue) == \(NSWindow.Level.statusBar.rawValue)) after isFloatingPanel=true")
 
@@ -570,10 +570,14 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && postinstallScript.contains("KeyKey.app.tgz")
                    && postinstallScript.contains("LEGACY_SYS_APP=\"/Library/Input Methods/KeyKey.app\""),
                    "S12: postinstall deploys KeyKey.app.tgz into $CONSOLE_HOME/Library/Input Methods (kUserDomain) and cleans legacy /Library/Input Methods/KeyKey.app")
-            expect(postinstallScript.contains("id -gn \"$CONSOLE_USER\"")
-                   && postinstallScript.contains("--deploy-bundle")
-                   && !postinstallScript.contains("rm -rf \"$USER_APP\"\n            if /usr/bin/tar"),
-                   "S12: postinstall resolves primary group via id -gn and uses atomic --deploy-bundle swap instead of pre-extract rm -rf")
+            expect(postinstallScript.contains("--deploy-bundle")
+                   && postinstallScript.contains("run_as_user \"$user\" \"$stage/KeyKey.app/Contents/MacOS/KeyKey\" --deploy-bundle")
+                   && !postinstallScript.contains("chown")
+                   && !postinstallScript.contains("rm -rf \"$USER_APP\"")
+                   && postinstallScript.contains("com.apple.inputsources com.apple.HIToolbox")
+                   && postinstallScript.contains("LEGACY_REMOVABLE")
+                   && postinstallScript.contains("exit 1"),
+                   "S12: postinstall deploys as the console user (never root-executed/chowned), preserves bundles on failure, inspects both inputsources and HIToolbox domains for secondary-account migration, keeps legacy on unknown eligibility, and exits non-zero on failed deployment")
             expect(postinstallScript.contains("--register-input-source")
                    && !postinstallScript.contains("--register-input-source --select")
                    && postinstallScript.contains("--select-on-launch")
@@ -599,6 +603,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && appDelegateSrc.contains("selectInputSourceNotificationName")
                    && appDelegateSrc.contains("handleSelectInputSourceRequest"),
                    "S12: AppDelegate supports post-IMKServer --select-on-launch and distributed SelectInputSource requests")
+            expect(appDelegateSrc.contains("guard let copySym = dlsym(handle, \"_TSMCopySelectableInputSourcesInUIOrder\")")
+                   && appDelegateSrc.components(separatedBy: "selectionChangeGeneration ==").count - 1 >= 2,
+                   "S12: AppDelegate guards pasteboard reset on _TSMCopySelectableInputSourcesInUIOrder availability and cancels delayed selection retries on superseding selection changes")
         } else {
             expect(false, "S12: MacOS/IME/AppDelegate.swift readable at \(appDelegateURL.path)")
         }
@@ -609,8 +616,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && buildScriptSrc.contains("--deploy-bundle")
                    && !buildScriptSrc.contains("--register-input-source --select")
                    && buildScriptSrc.contains("--select-on-launch")
-                   && buildScriptSrc.contains("--select-running"),
-                   "S12: build-macos.sh --install-user uses atomic --deploy-bundle, flushes per-container IntlDataCache.le* caches, and uses post-IMKServer --select-on-launch/--select-running")
+                   && buildScriptSrc.contains("--select-running")
+                   && buildScriptSrc.contains("read -r -d '' -a RUSTFLAGS_ARR"),
+                   "S12: build-macos.sh preserves multi-line RUSTFLAGS, uses atomic --deploy-bundle, flushes per-container IntlDataCache.le* caches, and uses post-IMKServer --select-on-launch/--select-running")
         } else {
             expect(false, "S12: Tools/build-macos.sh readable at \(buildScriptURL.path)")
         }

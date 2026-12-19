@@ -197,10 +197,20 @@ internal enum KeyKeyTISInputSources {
         _ = PasteboardSynchronize(pb)
     }
 
-    private static func rebuildUIOrderPasteboardInProcess() {
+    @discardableResult
+    private static func rebuildUIOrderPasteboardInProcess() -> Bool {
         let path = "/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox"
-        guard let handle = dlopen(path, RTLD_LAZY) else { return }
+        guard let handle = dlopen(path, RTLD_LAZY) else {
+            NSLog("[KeyKeyMac] HIToolbox dlopen failed; keeping existing input source pasteboards")
+            return false
+        }
         defer { dlclose(handle) }
+        guard let copySym = dlsym(handle, "_TSMCopySelectableInputSourcesInUIOrder") else {
+            NSLog("[KeyKeyMac] _TSMCopySelectableInputSourcesInUIOrder unavailable; keeping existing input source pasteboards")
+            return false
+        }
+        clearPasteboard(named: enabledPasteboardName)
+        clearPasteboard(named: uiOrderPasteboardName)
         if let invSym = dlsym(handle, "_InvalidateAllEnabledInputSourceState") {
             typealias InvFn = @convention(c) () -> Void
             let invFn = unsafeBitCast(invSym, to: InvFn.self)
@@ -209,17 +219,18 @@ internal enum KeyKeyTISInputSources {
         // Repopulate HIToolbox's IntlDataCache.le.kbdx and AppleEnabledInputSourcesPasteboard
         // synchronously in-process before rebuilding AppleInputSourcesInUIOrderPasteboard.
         _ = TISCreateInputSourceList(nil, false)?.takeRetainedValue()
-        if let copySym = dlsym(handle, "_TSMCopySelectableInputSourcesInUIOrder") {
-            typealias CopyFn = @convention(c) () -> Unmanaged<CFArray>?
-            let copyFn = unsafeBitCast(copySym, to: CopyFn.self)
-            _ = copyFn()?.takeRetainedValue()
-        }
+        typealias CopyFn = @convention(c) () -> Unmanaged<CFArray>?
+        let copyFn = unsafeBitCast(copySym, to: CopyFn.self)
+        _ = copyFn()?.takeRetainedValue()
+        return true
     }
 
     /// Heals stale session-wide `HIToolbox` `"AppleEnabledInputSourcesPasteboard"` and
-    /// `"AppleInputSourcesInUIOrderPasteboard"` entries and broadcasts both `'isin'` and `'isen'`
-    /// invalidation notifications so already-running apps set `sEnabledInputSourcesInvalidated`
-    /// and refresh `sKeyboardInputSourcesArray`.
+    /// `"AppleInputSourcesInUIOrderPasteboard"` entries (only after verifying `HIToolbox`
+    /// `_TSMCopySelectableInputSourcesInUIOrder` is resolvable so existing pasteboards are never
+    /// wiped without a rebuild) and broadcasts both `'isin'` and `'isen'` invalidation
+    /// notifications so already-running apps set `sEnabledInputSourcesInvalidated` and refresh
+    /// `sKeyboardInputSourcesArray`.
     /// Loop-safe: runtime callers pass `forceInstalledNotify: false` and return `false`
     /// immediately once `KeyKey` is present in the UI-order pasteboard.
     @discardableResult
@@ -232,8 +243,6 @@ internal enum KeyKeyTISInputSources {
 
         let shouldRebuildAndBroadcastEnabled = missingFromUIOrder || (forceInstalledNotify && enabledInPrefs)
         if shouldRebuildAndBroadcastEnabled {
-            clearPasteboard(named: enabledPasteboardName)
-            clearPasteboard(named: uiOrderPasteboardName)
             rebuildUIOrderPasteboardInProcess()
         }
 
@@ -328,6 +337,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
 
     private var globalMouseMonitor: Any?
     private var wasKeyKeyEnabled: Bool = false
+    private var selectionChangeGeneration: UInt64 = 0
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // Accessory policy allows non-activating NSPanel overlays (Floating Bar, Candidate Window,
@@ -389,16 +399,17 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
             self?.toolTipAndToast.dismissToolTip()
         }
 
-        if selectOnLaunch {
-            _ = selectKeyKeyInputSourceIfEnabled()
-        }
+        let generationBeforeLaunchSelect = selectionChangeGeneration
+        let launchSelected = selectOnLaunch ? selectKeyKeyInputSourceIfEnabled() : false
         if isKeyKeySelectedInputSource() {
             refreshFloatingBar()
         }
-        // Re-check once after launch settles in case IMKServer or TISSelectInputSource just finished binding
+        // Retry once only if the launch attempt failed and no newer selection (including the user's own) happened since.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { [weak self] in
             guard let self = self else { return }
-            if selectOnLaunch && !self.isKeyKeySelectedInputSource() {
+            if selectOnLaunch && !launchSelected
+                && self.selectionChangeGeneration == generationBeforeLaunchSelect
+                && !self.isKeyKeySelectedInputSource() {
                 _ = self.selectKeyKeyInputSourceIfEnabled()
             }
             if self.isKeyKeySelectedInputSource() {
@@ -628,13 +639,16 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleSelectInputSourceRequest(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            _ = self.selectKeyKeyInputSourceIfEnabled()
+            let generationBeforeSelect = self.selectionChangeGeneration
+            let selected = self.selectKeyKeyInputSourceIfEnabled()
             if self.isKeyKeySelectedInputSource() {
                 self.refreshFloatingBar()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
                 guard let self = self else { return }
-                if !self.isKeyKeySelectedInputSource() {
+                if !selected
+                    && self.selectionChangeGeneration == generationBeforeSelect
+                    && !self.isKeyKeySelectedInputSource() {
                     _ = self.selectKeyKeyInputSourceIfEnabled()
                 }
                 if self.isKeyKeySelectedInputSource() {
@@ -645,6 +659,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleSelectedInputSourceChanged(_ note: Notification) {
+        selectionChangeGeneration &+= 1
         let syncVisibility: () -> Void = { [weak self] in
             guard let self = self else { return }
             if self.isKeyKeySelectedInputSource() {

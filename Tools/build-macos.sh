@@ -33,7 +33,7 @@ if [[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
   export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS}${CARGO_SEP}${REMAP_ENCODED}"
 elif [[ -n "${RUSTFLAGS:-}" ]]; then
   EXISTING_ENCODED=""
-  IFS=$' \t\n' read -r -a RUSTFLAGS_ARR <<< "$RUSTFLAGS"
+  IFS=$' \t\n' read -r -d '' -a RUSTFLAGS_ARR <<< "$RUSTFLAGS" || true
   for tok in "${RUSTFLAGS_ARR[@]}"; do
     if [[ -n "$EXISTING_ENCODED" ]]; then
       EXISTING_ENCODED="${EXISTING_ENCODED}${CARGO_SEP}${tok}"

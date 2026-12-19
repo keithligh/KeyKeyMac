@@ -4,100 +4,205 @@ set -u
 STAGING_DIR="/Library/Application Support/KeyKeyMac"
 STAGING_TGZ="$STAGING_DIR/KeyKey.app.tgz"
 LEGACY_SYS_APP="/Library/Input Methods/KeyKey.app"
+KEYKEY_BUNDLE_ID="com.keithli.inputmethod.KeyKey"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-# Terminate any stale KeyKey processes before deploying the updated user-domain bundle.
+log_info() { echo "[KeyKeyMac postinstall] $*"; }
+log_error() { echo "[KeyKeyMac postinstall] ERROR: $*" >&2; }
+
+# Every user-domain file operation runs with the owning user's credentials so root never
+# executes, extracts into, or changes ownership of user-writable paths.
+run_as_user() {
+    local user="$1"
+    shift
+    /usr/bin/sudo -H -u "$user" "$@"
+}
+
+home_for_user() {
+    local user="$1" home
+    home="$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
+    if [ -z "$home" ] && [ -d "/Users/$user" ]; then
+        home="/Users/$user"
+    fi
+    if [ -n "$home" ] && [ "$home" != "/" ] && [ -d "$home" ]; then
+        printf '%s\n' "$home"
+    fi
+}
+
+# Extracts KeyKey.app.tgz as <user> into a private stage under <home>/Library/Caches (same volume as
+# <home>/Library/Input Methods) and swaps it in atomically via KeyKey --deploy-bundle.
+# Returns non-zero and leaves any existing bundle untouched when a step fails.
+deploy_user_bundle() {
+    local user="$1" home="$2"
+    local im_dir="$home/Library/Input Methods"
+    local caches_dir="$home/Library/Caches"
+    local stage rc=1
+    run_as_user "$user" /bin/mkdir -p "$im_dir" "$caches_dir" || return 1
+    stage="$(run_as_user "$user" /usr/bin/mktemp -d "$caches_dir/com.keithli.KeyKey.stage.XXXXXX")" || return 1
+    [ -n "$stage" ] || return 1
+    if run_as_user "$user" /usr/bin/tar -xzf "$STAGING_TGZ" -C "$stage" \
+        && run_as_user "$user" /bin/test -d "$stage/KeyKey.app"; then
+        run_as_user "$user" /bin/chmod -R u+rwX,go+rX "$stage/KeyKey.app" >/dev/null 2>&1 || true
+        run_as_user "$user" /usr/bin/xattr -dr com.apple.quarantine "$stage/KeyKey.app" >/dev/null 2>&1 || true
+        if run_as_user "$user" "$stage/KeyKey.app/Contents/MacOS/KeyKey" --deploy-bundle "$stage/KeyKey.app" "$im_dir/KeyKey.app"; then
+            rc=0
+        fi
+    fi
+    run_as_user "$user" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
+    return "$rc"
+}
+
+# Returns:
+#   0 = KeyKey is referenced in com.apple.inputsources or com.apple.HIToolbox
+#   1 = Confirmed not enabled in either domain
+#   2 = Unknown (preferences directory or plist could not be inspected)
+user_enables_keykey() {
+    local user="$1" home="$2"
+    local prefs_dir="$home/Library/Preferences"
+    local domain plist xml rc
+    local had_unknown=0
+
+    if ! run_as_user "$user" /bin/test -d "$prefs_dir"; then
+        if run_as_user "$user" /bin/test -r "$home" && run_as_user "$user" /bin/test -x "$home"; then
+            if ! run_as_user "$user" /bin/test -e "$prefs_dir"; then
+                return 1
+            fi
+        fi
+        return 2
+    fi
+
+    if ! run_as_user "$user" /bin/test -r "$prefs_dir" || ! run_as_user "$user" /bin/test -x "$prefs_dir"; then
+        return 2
+    fi
+
+    for domain in com.apple.inputsources com.apple.HIToolbox; do
+        plist="$prefs_dir/$domain.plist"
+        if ! run_as_user "$user" /bin/test -e "$plist"; then
+            continue
+        fi
+        xml="$(run_as_user "$user" /usr/bin/plutil -convert xml1 -o - "$plist" 2>/dev/null)"
+        rc=$?
+        if [ "$rc" -ne 0 ] || [ -z "$xml" ]; then
+            had_unknown=1
+            continue
+        fi
+        if printf '%s\n' "$xml" | /usr/bin/grep -Fq "$KEYKEY_BUNDLE_ID"; then
+            return 0
+        fi
+    done
+
+    if [ "$had_unknown" -ne 0 ]; then
+        return 2
+    fi
+    return 1
+}
+
+# Terminate stale KeyKey processes before deploying the updated user-domain bundle.
 killall KeyKeyPreferences >/dev/null 2>&1 || true
 killall KeyKey >/dev/null 2>&1 || true
 
-# Resolve the active console user (kUserDomain ~/Library/Input Methods is required on macOS 27
-# so CarbonCore IntlFileCache scans KeyKey.app into per-user and per-container IntlDataCache.le.kbdx).
+# kUserDomain ~/Library/Input Methods is required on macOS 27 so CarbonCore IntlFileCache scans
+# KeyKey.app into per-user and per-container IntlDataCache.le.kbdx.
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
-if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ "$CONSOLE_USER" != "_mbsetupuser" ]; then
-    CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
-    CONSOLE_GROUP="$(id -gn "$CONSOLE_USER" 2>/dev/null || echo staff)"
-    CONSOLE_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
-    if [ -z "$CONSOLE_HOME" ] && [ -d "/Users/$CONSOLE_USER" ]; then
-        CONSOLE_HOME="/Users/$CONSOLE_USER"
-    fi
-
-    if [ -n "$CONSOLE_HOME" ] && [ "$CONSOLE_HOME" != "/" ] && [ -d "$CONSOLE_HOME" ]; then
-        USER_IM_DIR="$CONSOLE_HOME/Library/Input Methods"
-        USER_APP="$USER_IM_DIR/KeyKey.app"
-        USER_CACHES_DIR="$CONSOLE_HOME/Library/Caches"
-        mkdir -p "$USER_IM_DIR" "$USER_CACHES_DIR"
-        chown "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_IM_DIR" >/dev/null 2>&1 || true
-
-        if [ -f "$STAGING_TGZ" ]; then
-            STAGE_TMP="$(mktemp -d "$USER_CACHES_DIR/com.keithli.KeyKey.stage.XXXXXX" 2>/dev/null || mktemp -d "/tmp/com.keithli.KeyKey.stage.XXXXXX")"
-            if [ -n "$STAGE_TMP" ] && /usr/bin/tar -xzf "$STAGING_TGZ" -C "$STAGE_TMP" && [ -d "$STAGE_TMP/KeyKey.app" ]; then
-                chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$STAGE_TMP" >/dev/null 2>&1 || true
-                chmod -R u+rwX,go+rX "$STAGE_TMP/KeyKey.app" >/dev/null 2>&1 || true
-                xattr -dr com.apple.quarantine "$STAGE_TMP/KeyKey.app" >/dev/null 2>&1 || true
-                if "$STAGE_TMP/KeyKey.app/Contents/MacOS/KeyKey" --deploy-bundle "$STAGE_TMP/KeyKey.app" "$USER_APP"; then
-                    chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_APP" >/dev/null 2>&1 || true
-                    rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
-                else
-                    rm -rf "$USER_APP"
-                    if mv "$STAGE_TMP/KeyKey.app" "$USER_APP"; then
-                        chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_APP" >/dev/null 2>&1 || true
-                        rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
-                    fi
-                fi
-            fi
-            rm -rf "$STAGE_TMP" >/dev/null 2>&1 || true
-        fi
-
-        # Unregister and remove any legacy /Library/Input Methods/KeyKey.app so zero shadow bundle remains.
-        SYS_IM_REAL="$(cd -P "/Library/Input Methods" 2>/dev/null && pwd -P || echo "/Library/Input Methods")"
-        USER_IM_REAL="$(cd -P "$USER_IM_DIR" 2>/dev/null && pwd -P || true)"
-        if [ -d "$LEGACY_SYS_APP" ] && [ "$USER_IM_REAL" != "$SYS_IM_REAL" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
-            if [ -x "$LSREGISTER" ]; then
-                "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-                if [ -n "$CONSOLE_UID" ]; then
-                    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                        "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-                fi
-            fi
-            rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-        elif [ -x "$LSREGISTER" ]; then
-            "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-            if [ -n "$CONSOLE_UID" ]; then
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-            fi
-        fi
-
-        # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
-        # sandboxed system extensions regenerate fresh bundle metadata from ~/Library/Input Methods/KeyKey.app
-        # without terminating any system UI processes.
-        if [ -n "$CONSOLE_UID" ]; then
-            USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
-            case "$USER_CACHE_DIR" in
-                /var/folders/*|/private/var/folders/*)
-                    rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
-                          "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
-                    ;;
-            esac
-        fi
-
-        if [ -d "$USER_APP" ]; then
-            if [ -x "$LSREGISTER" ] && [ -n "$CONSOLE_UID" ]; then
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    "$LSREGISTER" -f -R -trusted "$USER_APP" >/dev/null 2>&1 || true
-            fi
-
-            if [ -n "$CONSOLE_UID" ] && [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    "$USER_APP/Contents/MacOS/KeyKey" --register-input-source || true
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    /usr/bin/open -g "$USER_APP" --args --select-on-launch || true
-                sleep 0.5
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    "$USER_APP/Contents/MacOS/KeyKey" --select-running || true
-            fi
-        fi
-    fi
+case "$CONSOLE_USER" in
+    ""|root|loginwindow|_mbsetupuser)
+        log_error "No logged-in console user. Install KeyKeyMac from the desktop session of the user who will type with it."
+        exit 1
+        ;;
+esac
+CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+CONSOLE_HOME="$(home_for_user "$CONSOLE_USER")"
+if [ -z "$CONSOLE_UID" ] || [ -z "$CONSOLE_HOME" ]; then
+    log_error "Cannot resolve the UID or home directory of console user '$CONSOLE_USER'."
+    exit 1
+fi
+if [ ! -f "$STAGING_TGZ" ]; then
+    log_error "Installer payload $STAGING_TGZ is missing."
+    exit 1
 fi
 
+USER_APP="$CONSOLE_HOME/Library/Input Methods/KeyKey.app"
+if ! deploy_user_bundle "$CONSOLE_USER" "$CONSOLE_HOME"; then
+    log_error "Failed to deploy $USER_APP; any previous installation was left unchanged."
+    exit 1
+fi
+log_info "Deployed $USER_APP"
+
+# Before removing the shared legacy bundle, migrate every other local account whose input source
+# preferences enable KeyKey; keep the legacy bundle if enumeration, inspection, or any migration fails.
+if [ -d "$LEGACY_SYS_APP" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
+    LEGACY_REMOVABLE=1
+    USER_LIST="$(dscl . -list /Users UniqueID 2>/dev/null)"
+    if [ $? -ne 0 ] || [ -z "$USER_LIST" ]; then
+        LEGACY_REMOVABLE=0
+        log_error "Could not enumerate local accounts; keeping $LEGACY_SYS_APP."
+    else
+        while read -r other_user other_uid; do
+            case "$other_uid" in ''|*[!0-9]*) continue ;; esac
+            [ "$other_uid" -ge 501 ] || continue
+            [ "$other_user" != "$CONSOLE_USER" ] || continue
+            other_home="$(home_for_user "$other_user")"
+            if [ -z "$other_home" ]; then
+                LEGACY_REMOVABLE=0
+                log_error "Home directory for $other_user is unavailable; keeping $LEGACY_SYS_APP."
+                continue
+            fi
+            user_enables_keykey "$other_user" "$other_home"
+            enable_rc=$?
+            if [ "$enable_rc" -eq 1 ]; then
+                continue
+            elif [ "$enable_rc" -ne 0 ]; then
+                LEGACY_REMOVABLE=0
+                log_error "Could not inspect input-source preferences for $other_user; keeping $LEGACY_SYS_APP."
+                continue
+            fi
+            if deploy_user_bundle "$other_user" "$other_home"; then
+                log_info "Migrated $other_user to $other_home/Library/Input Methods/KeyKey.app"
+            else
+                LEGACY_REMOVABLE=0
+                log_error "Could not migrate $other_user; keeping $LEGACY_SYS_APP so that account keeps KeyKey."
+            fi
+        done <<< "$USER_LIST"
+    fi
+    if [ "$LEGACY_REMOVABLE" -eq 1 ]; then
+        if [ -x "$LSREGISTER" ]; then
+            "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+            launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+        fi
+        rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+    fi
+elif [ -x "$LSREGISTER" ]; then
+    "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+        "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+fi
+
+# Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
+# sandboxed system extensions regenerate fresh bundle metadata from ~/Library/Input Methods/KeyKey.app
+# without terminating any system UI processes.
+USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+case "$USER_CACHE_DIR" in
+    /var/folders/*|/private/var/folders/*)
+        rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
+              "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
+        ;;
+esac
+
+if [ -x "$LSREGISTER" ]; then
+    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+        "$LSREGISTER" -f -R -trusted "$USER_APP" >/dev/null 2>&1 || true
+fi
+
+if [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then
+    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+        "$USER_APP/Contents/MacOS/KeyKey" --register-input-source || true
+    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+        /usr/bin/open -g "$USER_APP" --args --select-on-launch || true
+    sleep 0.5
+    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+        "$USER_APP/Contents/MacOS/KeyKey" --select-running || true
+fi
+
+rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
 exit 0
