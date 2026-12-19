@@ -95,7 +95,7 @@ public enum KeyKeyUpdateChecker {
                 return .failed(message: "Invalid release metadata.")
             }
             let latest = tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-            let htmlURL = (obj["html_url"] as? String) ?? "https://github.com/keithligh/KeyKeyMac/releases"
+            let htmlURL = (obj["html_url"] as? String) ?? KeyKeyLocalization.githubReleasesPageURL
             if compareSemVer(KeyKeyLocalization.appVersion, latest) != .orderedAscending {
                 return .upToDate(current: KeyKeyLocalization.appVersion)
             }

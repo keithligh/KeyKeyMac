@@ -6,6 +6,8 @@ public enum KeyKeyLocalization {
     public static let appVersion = "1.0.16"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
+    public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
+    public static let githubReleasesPageURL = "https://github.com/keithligh/KeyKeyMac/releases"
     public static let githubReleasesApiURL = "https://api.github.com/repos/keithligh/KeyKeyMac/releases/latest"
 
     public static func normalizeUiLanguage(_ tag: String) -> String {

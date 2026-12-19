@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; font-size: 13px; line-height: 1.55; margin: 12px 16px; }
+  h1 { font-size: 18px; margin: 0 0 8px 0; color: #581C87; }
+  @media (prefers-color-scheme: dark) { h1 { color: #C084FC; } }
+  ul { padding-left: 18px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  .note { margin-top: 12px; opacity: 0.85; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h1>Welcome to KeyKey for macOS (v1.0.16)</h1>
+  <p>This installer installs <strong>KeyKey</strong> (Universal Apple Silicon &amp; Intel) into <code>/Library/Input Methods/KeyKey.app</code> and automatically registers it in your macOS Input Sources.</p>
+  <ul>
+    <li><strong>Smart Cantonese (Default: NewYale):</strong> Continuous multi-syllable Cantonese supporting NewYale, Yale, Sidney Lau, EduHK, and Jyutping (always last), plus bundled <strong>RelaxHK</strong> and <strong>NewYale</strong> <code>.cin</code> tables.</li>
+    <li><strong>Full Traditional Chinese Suite:</strong> Quick 5 &amp; 3, Cangjie 5 &amp; 3, 5-Stroke (<code>hspnz</code> + <code>wsadz</code> + <code>jkluio</code> + opt-in G6 Numpad), Smart &amp; Traditional Phonetic, and custom <code>.cin</code> tables.</li>
+    <li><strong>100% Offline IME Engine:</strong> Zero-crate pure-Rust core with zero telemetry and zero network calls during typing.</li>
+  </ul>
+  <p class="note">Upgrading over an existing installation preserves 100% of your preferences, user phrases, and custom <code>.cin</code> tables in <code>~/Library/Application Support/KeyKey</code>.</p>
+</body>
+</html>

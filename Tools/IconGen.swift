@@ -6,13 +6,20 @@ struct IconGenMain {
     static func main() {
         let args = CommandLine.arguments
         guard args.count >= 3 else {
-            fputs("Usage: IconGen <iconset_dir> <menu_template_pdf_path>\n", stderr)
+            fputs("Usage: IconGen <iconset_dir> <menu_template_pdf_path> [logo_png_path]\n", stderr)
             exit(1)
         }
 
         let iconsetDir = URL(fileURLWithPath: args[1], isDirectory: true)
         let pdfOut = URL(fileURLWithPath: args[2])
-        try? FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
+        let logoPngOut: URL? = args.count >= 4 ? URL(fileURLWithPath: args[3]) : nil
+
+        do {
+            try FileManager.default.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
+        } catch {
+            fputs("Failed to create iconset directory: \(error)\n", stderr)
+            exit(1)
+        }
 
         let specs: [(String, Int)] = [
             ("icon_16x16.png", 16),
@@ -28,11 +35,9 @@ struct IconGenMain {
         ]
 
         for (name, px) in specs {
-            let img = KeyKeyIconRenderer.renderAppEmblem(size: CGFloat(px))
-            guard let tiff = img.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
+            guard let rep = KeyKeyIconRenderer.renderAppEmblemBitmap(pixels: px),
                   let png = rep.representation(using: .png, properties: [:]) else {
-                fputs("Failed to render \(name)\n", stderr)
+                fputs("Failed to render \(name) (\(px)x\(px))\n", stderr)
                 exit(1)
             }
             do {
@@ -43,10 +48,25 @@ struct IconGenMain {
             }
         }
 
+        if let logoOut = logoPngOut {
+            do {
+                try FileManager.default.createDirectory(at: logoOut.deletingLastPathComponent(), withIntermediateDirectories: true)
+                guard let rep = KeyKeyIconRenderer.renderAppEmblemBitmap(pixels: 256),
+                      let png = rep.representation(using: .png, properties: [:]) else {
+                    fputs("Failed to render 256x256 logo PNG\n", stderr)
+                    exit(1)
+                }
+                try png.write(to: logoOut)
+            } catch {
+                fputs("Failed to write logo PNG \(logoOut.path): \(error)\n", stderr)
+                exit(1)
+            }
+        }
+
         guard KeyKeyIconRenderer.renderMenuBarTemplatePDF(outputURL: pdfOut) else {
             fputs("Failed to render KeyKeyMenuTemplate.pdf\n", stderr)
             exit(1)
         }
-        print("[IconGen] Generated iconset and \(pdfOut.path)")
+        print("[IconGen] Generated exact-pixel K keycap iconset, \(pdfOut.path)\(logoPngOut.map { ", and \($0.path)" } ?? "")")
     }
 }

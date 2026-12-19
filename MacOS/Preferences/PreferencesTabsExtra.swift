@@ -26,8 +26,8 @@ struct AppearanceTabView: View {
                             get: { store.horizontalCandidatePanel },
                             set: { store.horizontalCandidatePanel = $0; store.markDirty() }
                         )) {
-                            Text(store.t("直排（經典）", "竖排（经典）", "Vertical (Classic)")).tag(false)
-                            Text(store.t("橫排", "横排", "Horizontal")).tag(true)
+                            Text(store.t("直式候選窗 (經典 KeyKey)", "竖式候选窗 (经典 KeyKey)", "Vertical (Classic KeyKey)")).tag(false)
+                            Text(store.t("橫式候選窗 (現代 macOS)", "横式候选窗 (现代 macOS)", "Horizontal (Modern macOS)")).tag(true)
                         }
                         .pickerStyle(.segmented)
 
@@ -35,10 +35,10 @@ struct AppearanceTabView: View {
                             get: { store.themeMode },
                             set: { store.themeMode = $0; store.markDirty() }
                         )) {
-                            Text(store.t("跟隨系統 (Auto)", "跟随系统 (Auto)", "Auto (System)")).tag("Auto")
-                            Text(store.t("淺色 (Light)", "浅色 (Light)", "Light")).tag("Light")
-                            Text(store.t("深色 (Dark)", "深色 (Dark)", "Dark")).tag("Dark")
-                            Text(store.t("經典奇摩紫 (Classic)", "经典奇摩紫 (Classic)", "Classic Yahoo! KeyKey")).tag("Classic")
+                            Text(store.t("跟隨 macOS 系統主題", "跟随 macOS 系统主题", "Follow macOS System Theme")).tag("Auto")
+                            Text(store.t("淺色主題 (Light)", "浅色主题 (Light)", "Light")).tag("Light")
+                            Text(store.t("深色主題 (Dark)", "深色主题 (Dark)", "Dark")).tag("Dark")
+                            Text(store.t("經典 KeyKey 紫黑主題", "经典 KeyKey 紫黑主题", "Classic KeyKey Purple Dark")).tag("Classic")
                         }
 
                         Stepper(
@@ -460,23 +460,44 @@ struct AboutTabView: View {
                         .resizable()
                         .frame(width: 64, height: 64)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("KeyKeyMac v\(KeyKeyLocalization.appVersion)")
+                        Text("KeyKey  \(KeyKeyLocalization.appVersion)")
                             .font(.title2).fontWeight(.bold)
+                            .foregroundColor(Color(nsColor: NSColor(name: nil) { appearance in
+                                let best = appearance.bestMatch(from: [.darkAqua, .aqua])
+                                return best == .darkAqua
+                                    ? NSColor(srgbRed: 192.0 / 255.0, green: 132.0 / 255.0, blue: 252.0 / 255.0, alpha: 1.0)
+                                    : NSColor(srgbRed: 88.0 / 255.0, green: 28.0 / 255.0, blue: 135.0 / 255.0, alpha: 1.0)
+                            }))
                         Text(store.t(
-                            "奇摩輸入法 macOS 原生復刻版（Apple Silicon + Intel 通用執行檔）",
-                            "奇摩输入法 macOS 原生复刻版（Apple Silicon + Intel 通用执行档）",
-                            "Native macOS Universal Port of KeyKeyWin (InputMethodKit + Pure-Rust Engine)"
+                            "粵語優先、齊備全套繁體中文輸入法，承襲經典 KeyKey 的流暢體驗。",
+                            "粤语优先、齐备全套繁体中文输入法，承袭经典 KeyKey 的流畅体验。",
+                            "Cantonese-first Traditional Chinese IME suite, carrying forward classic KeyKey."
                         ))
                         .font(.subheadline)
                         .foregroundColor(.secondary)
-                        HStack(spacing: 10) {
-                            Text("Created by Keith Li ·")
+                        HStack(spacing: 4) {
+                            Text(store.t("KeyKeyMac 由 Keith Li 創作，歡迎於", "KeyKeyMac 由 Keith Li 创作，欢迎在", "KeyKeyMac created by Keith Li, follow me on"))
                                 .font(.caption)
                             Link("LinkedIn", destination: URL(string: KeyKeyLocalization.authorLinkedInURL)!)
                                 .font(.caption)
+                            Text(store.t("或", "或", "or"))
+                                .font(.caption)
                             Link("keithli.com", destination: URL(string: KeyKeyLocalization.authorWebsiteURL)!)
                                 .font(.caption)
+                            if !KeyKeyLocalization.isEnglish(store.uiLang) {
+                                Text(store.t("追蹤我", "关注我", ""))
+                                    .font(.caption)
+                            }
                         }
+                        Link(
+                            store.t(
+                                "GitHub 專案首頁與最新版本 (github.com/keithligh/KeyKeyMac/releases)",
+                                "GitHub 项目主页与最新版本 (github.com/keithligh/KeyKeyMac/releases)",
+                                "GitHub Project & Latest Releases (github.com/keithligh/KeyKeyMac/releases)"
+                            ),
+                            destination: URL(string: KeyKeyLocalization.githubReleasesPageURL)!
+                        )
+                        .font(.caption)
                     }
                 }
 

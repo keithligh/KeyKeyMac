@@ -34,6 +34,10 @@
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Keith Li. MIT License.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
     <key>TISInputSourceID</key>
     <string>com.keithli.inputmethod.KeyKey</string>
     <key>TISIntendedLanguage</key>

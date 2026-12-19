@@ -1,0 +1,93 @@
+name: CI & macOS Universal Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchains (arm64 & x86_64 Darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build Universal KeyKeyMac, run Rust & Golden tests, and package .pkg/.dmg
+        run: |
+          CARGO_BIN="$(which cargo)" ./Tools/build-macos.sh --package
+
+      - name: Verify SwiftPM shared core build
+        run: swift build
+
+      - name: Verify BuildDatabase.py + Universal KeyKeyDbCooker (--from-source-only)
+        run: |
+          python3 Tools/BuildDatabase.py \
+            --cooker build/universal/KeyKeyDbCooker \
+            --repo-root . \
+            --output "$RUNNER_TEMP/kk-cook/KeyKey.db" \
+            --from-source-only
+
+      - name: Audit Distribution .pkg structure & Uninstaller self-test
+        run: |
+          PKG_FILE="$(ls dist/KeyKeyMac-*.pkg | head -n 1)"
+          rm -rf "$RUNNER_TEMP/kk-pkg"
+          pkgutil --expand "$PKG_FILE" "$RUNNER_TEMP/kk-pkg"
+          test -f "$RUNNER_TEMP/kk-pkg/Distribution"
+          test -x "$RUNNER_TEMP/kk-pkg/KeyKeyMac-component.pkg/Scripts/preinstall"
+          test -x "$RUNNER_TEMP/kk-pkg/KeyKeyMac-component.pkg/Scripts/postinstall"
+          grep -q 'relocatable="false"' "$RUNNER_TEMP/kk-pkg/KeyKeyMac-component.pkg/PackageInfo"
+          if grep -q '<relocate>' "$RUNNER_TEMP/kk-pkg/KeyKeyMac-component.pkg/PackageInfo"; then
+            echo "ERROR: PackageInfo must not relocate bundles!" >&2
+            exit 1
+          fi
+          "./Packaging/macOS/Uninstall KeyKeyMac.command" --self-test "$RUNNER_TEMP/kk-uninst"
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyKeyMac-macOS-Universal
+          path: |
+            dist/KeyKeyMac-*.pkg
+            dist/KeyKeyMac-*-Universal.dmg
+            dist/SHA256SUMS.txt
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: KeyKeyMac-macOS-Universal
+          path: dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "KeyKey for macOS ${TAG}" \
+              --generate-notes
+          fi

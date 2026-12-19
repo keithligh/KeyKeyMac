@@ -1,0 +1,7 @@
+#!/bin/bash
+set -u
+
+# Stop running KeyKey IME server and Preferences app cleanly before replacing bundle
+killall KeyKeyPreferences >/dev/null 2>&1 || true
+killall KeyKey >/dev/null 2>&1 || true
+exit 0

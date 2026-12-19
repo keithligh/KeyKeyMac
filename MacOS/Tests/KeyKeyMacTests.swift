@@ -31,7 +31,7 @@ private func typeAsciiOV(_ session: KeyKeySession, _ seq: String) -> (committed:
     return (committed, last)
 }
 
-private func runAllTests(dataDir: String) {
+private func runAllTests(dataDir: String, appBundlePath: String?) {
     let fm = FileManager.default
     let tempUser = fm.temporaryDirectory.appendingPathComponent("KeyKeyMacTests_\(ProcessInfo.processInfo.processIdentifier)").path
     try? fm.removeItem(atPath: tempUser)
@@ -310,6 +310,71 @@ private func runAllTests(dataDir: String) {
         ctrl.dismissAll()
     }
 
+    // 12. Upstream "K" Keycap Icon Geometry/Pixel Audit & Clean Branding Metadata Audit
+    do {
+        let rep16 = KeyKeyIconRenderer.renderAppEmblemBitmap(pixels: 16)
+        expect(rep16?.pixelsWide == 16 && rep16?.pixelsHigh == 16, "S12: Icon renderer emits exact 16x16 bitmap (no Retina doubling)")
+
+        let rep256 = KeyKeyIconRenderer.renderAppEmblemBitmap(pixels: 256)
+        expect(rep256?.pixelsWide == 256 && rep256?.pixelsHigh == 256, "S12: Icon renderer emits exact 256x256 bitmap")
+
+        if let rep = rep256 {
+            // Bottom keycap housing rim (around y=232 in top-down NSBitmapImageRep coordinates) should be royal-plum (B > G, R > G, opaque)
+            if let housing = rep.colorAt(x: 128, y: 230)?.usingColorSpace(.sRGB) {
+                expect(housing.alphaComponent > 0.9 && housing.blueComponent > housing.greenComponent && housing.redComponent > housing.greenComponent,
+                       "S12: Keycap housing renders sculpted royal-plum gradient")
+            } else {
+                expect(false, "S12: Keycap housing pixel readable")
+            }
+
+            // Upper porcelain keytop face (around y=48, x=128) should be bright off-white
+            if let porcelain = rep.colorAt(x: 128, y: 48)?.usingColorSpace(.sRGB) {
+                expect(porcelain.alphaComponent > 0.9 && porcelain.redComponent > 0.85 && porcelain.greenComponent > 0.85 && porcelain.blueComponent > 0.85,
+                       "S12: Raised keytop renders bright porcelain face")
+            } else {
+                expect(false, "S12: Raised keytop pixel readable")
+            }
+
+            // Center interior scan should detect dark royal-plum pixels forming the 'K' letterform
+            var kStrokePixels = 0
+            for y in 70..<165 {
+                for x in 70..<186 {
+                    if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                       c.alphaComponent > 0.9 && c.redComponent < 0.55 && c.greenComponent < 0.30 && c.blueComponent > 0.25 && c.blueComponent > c.greenComponent {
+                        kStrokePixels += 1
+                    }
+                }
+            }
+            expect(kStrokePixels > 1500, "S12: Centered royal-plum 'K' letterform renders with crisp stroke coverage (pixels=\(kStrokePixels))")
+        }
+
+        let pdfURL = URL(fileURLWithPath: tempUser).appendingPathComponent("MenuTemplateTest.pdf")
+        let pdfOk = KeyKeyIconRenderer.renderMenuBarTemplatePDF(outputURL: pdfURL)
+        let pdfData = (try? Data(contentsOf: pdfURL)) ?? Data()
+        let pdfHeader = String(data: pdfData.prefix(5), encoding: .ascii) ?? ""
+        expect(pdfOk && pdfData.count > 200 && pdfHeader == "%PDF-", "S12: Menu bar template PDF renders valid vector PDF (\(pdfData.count) bytes)")
+
+        if let appPath = appBundlePath {
+            let plistURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Info.plist")
+            if let plistData = try? Data(contentsOf: plistURL),
+               let plistObj = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+               let plistRaw = String(data: plistData, encoding: .utf8) {
+                expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
+                expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
+                expect(!plistRaw.contains("奇摩") && !plistRaw.localizedCaseInsensitiveContains("yahoo"), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
+            } else {
+                expect(false, "S12: KeyKey.app Info.plist readable")
+            }
+
+            for loc in ["en.lproj", "zh-Hant.lproj", "zh-Hans.lproj"] {
+                let strURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/\(loc)/InfoPlist.strings")
+                let content = (try? String(contentsOf: strURL, encoding: .utf8)) ?? ""
+                expect(content.contains("\"KeyKey\"") && !content.contains("奇摩") && !content.localizedCaseInsensitiveContains("yahoo"),
+                       "S12: \(loc)/InfoPlist.strings uses clean upstream 'KeyKey' branding")
+            }
+        }
+    }
+
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")
     exit(gFailed == 0 ? 0 : 1)
 }
@@ -318,6 +383,7 @@ private func runAllTests(dataDir: String) {
 struct KeyKeyMacTestsMain {
     static func main() {
         let dataDirArg = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : KeyKeyPlistStore.resolveDataDir()
-        runAllTests(dataDir: dataDirArg)
+        let appBundleArg = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
+        runAllTests(dataDir: dataDirArg, appBundlePath: appBundleArg)
     }
 }

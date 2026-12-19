@@ -1,8 +1,8 @@
-# Third-Party Notices and License Attributions — KeyKeyWin
+# Third-Party Notices and License Attributions — KeyKeyMac / KeyKeyWin
 
-KeyKeyWin is distributed under the **MIT License** (see `LICENSE.txt`).
+KeyKeyMac (and its upstream KeyKeyWin core) is distributed under the **MIT License** (see `LICENSE.txt`).
 
-KeyKeyWin enforces a strict permissive-only license firewall for all source code, bundled `.cin` tables, and cooked linguistic lexicons (`KeyKey.db` and `KeyKeyLexicon.klm`). Every upstream corpus artifact is a plain-text dataset pinned by exact Git commit SHA and verified by SHA-256 digest in `Tools/BuildDatabase.py` (19 pinned upstream artifacts across 7 permissive upstream sources plus Keith Li's bundled `DataTables/Relaxhk.cin` under MIT and `DataTables/NewYale.cin` under MIT compilation / CC-BY-4.0 Adapted Material; zero `BSD-3-Clause` code or binary blobs).
+KeyKeyMac enforces a strict permissive-only license firewall for all source code, bundled `.cin` tables, and cooked linguistic lexicons (`KeyKey.db` and `KeyKeyLexicon.klm`). Every upstream corpus artifact is a plain-text dataset pinned by exact Git commit SHA and verified by SHA-256 digest in `Tools/BuildDatabase.py` (19 pinned upstream artifacts across 7 permissive upstream sources plus Keith Li's bundled `DataTables/Relaxhk.cin` under MIT and `DataTables/NewYale.cin` under MIT compilation / CC-BY-4.0 Adapted Material; zero `BSD-3-Clause` code or binary blobs).
 
 ---
 
@@ -53,7 +53,7 @@ SOFTWARE.
 - **Copyright / Attribution:** Cantonese Computational Linguistics Infrastructure Development Workgroup (CanCLID) and Rime Cantonese contributors.
 - **License:** Creative Commons Attribution 4.0 International (CC BY 4.0)
   - License text: https://creativecommons.org/licenses/by/4.0/
-- **Changes Made:** Filtered and normalized into canonical Jyutping unigram, tone-indexed, initial-abbreviation, reverse-lookup, and compound bigram records inside KeyKeyWin's `KeyKey.db` and `KeyKeyLexicon.klm` databases.
+- **Changes Made:** Filtered and normalized into canonical Jyutping unigram, tone-indexed, initial-abbreviation, reverse-lookup, and compound bigram records inside KeyKeyMac / KeyKeyWin's `KeyKey.db` and `KeyKeyLexicon.klm` databases.
 - **Explicit Exclusions:** `jyut6ping3.maps.dict.yaml` (`ODbL-1.0`), `essay-cantonese.txt`, `jyut6ping3.phrase.dict.yaml`, and `CanCLID/rime-cantonese-schemes` (`LGPL-3.0`) are **NOT** included or used.
 
 ---
@@ -228,9 +228,9 @@ END OF TERMS AND CONDITIONS
 ### 8a. RelaxHK Cantonese Table (`DataTables/Relaxhk.cin`, `MIT`)
 
 - **Author:** Keith Li (`https://keithli.com`, `https://www.linkedin.com/in/keithlihk/`)
-- **File Bundled:** `DataTables/Relaxhk.cin` (SHA-256: `a71a0b5b20e058a3ac337848d49c834e3e6e821e653fb6638ea7aad926c03530`, 11,671 `%chardef` definitions)
+- **File Bundled:** `DataTables/Relaxhk.cin` (SHA-256: `35dd30519e4b092bdbc7ba80fbacfc0c7b0b5368306b5c4b713a78e36ddff2b0`, 11,671 `%chardef` definitions)
 - **Origin & Description:** Keith Li's personal Cantonese `.cin` table (`鬆馳粵拼 / RelaxHK`), modified and maintained by him with relaxed spelling tolerance accepting common Cantonese lazy-sound (`懶音`) variants.
-- **License:** MIT License (distributed under KeyKeyWin's `LICENSE.txt`).
+- **License:** MIT License (distributed under KeyKeyMac / KeyKeyWin's `LICENSE.txt`).
 
 ### 8b. NewYale Multi-Habit Cantonese Table (`DataTables/NewYale.cin`, `MIT` Compilation / `CC-BY-4.0` Adapted Material)
 
@@ -244,7 +244,7 @@ END OF TERMS AND CONDITIONS
 
 ## 9. Explicitly Excluded Non-Permissive / Legacy Sources
 
-The following upstream datasets and repositories are **strictly excluded** from KeyKeyWin to maintain clean **MIT** redistribution compatibility:
+The following upstream datasets and repositories are **strictly excluded** from KeyKeyMac / KeyKeyWin to maintain clean **MIT** redistribution compatibility:
 - Legacy `BSD-3-Clause` upstream archives and binary seed blobs (no legacy source trees or `KeyKeySource.db` files are included).
 - `LGPL-3.0` / `LGPL-2.1+` / `GPL-3.0`: `CanCLID/rime-cantonese-schemes`, `rime/rime-stroke`, `rime/rime-cangjie`, `rime/rime-essay`, `chewing/libchewing-data`.
 - `ODbL-1.0`: `rime/rime-cantonese` `jyut6ping3.maps.dict.yaml`, `chiakich/ChiaKey-Lexicon` `chiaki-tw-homophone-bigram-clean` sibling folder.

@@ -1,0 +1,26 @@
+#!/bin/bash
+set -u
+
+APP_PATH="/Library/Input Methods/KeyKey.app"
+
+if [ -d "$APP_PATH" ]; then
+    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+        chown -R root:wheel "$APP_PATH" >/dev/null 2>&1 || true
+    fi
+    chmod -R a+rX "$APP_PATH" >/dev/null 2>&1 || true
+    xattr -dr com.apple.quarantine "$APP_PATH" >/dev/null 2>&1 || true
+fi
+
+# Register and enable com.keithli.inputmethod.KeyKey for the active graphical console user
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ "$CONSOLE_USER" != "_mbsetupuser" ]; then
+    CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+    if [ -n "$CONSOLE_UID" ] && [ -x "$APP_PATH/Contents/MacOS/KeyKey" ]; then
+        launchctl asuser "$CONSOLE_UID" sudo -H -u "$CONSOLE_USER" \
+            "$APP_PATH/Contents/MacOS/KeyKey" --register-input-source >/dev/null 2>&1 || true
+    fi
+fi
+
+# Terminate any stale KeyKey process so macOS starts the newly installed binary on next activation
+killall KeyKey >/dev/null 2>&1 || true
+exit 0

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>KeyKey for macOS 1.0.16</title>
+    <options customize="never" require-scripts="true" hostArchitectures="x86_64,arm64" rootVolumeOnly="true"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <welcome file="Welcome.html" mime-type="text/html"/>
+    <license file="LICENSE_AND_NOTICES.txt" mime-type="text/plain"/>
+    <conclusion file="Conclusion.html" mime-type="text/html"/>
+    <choices-outline>
+        <line choice="com.keithli.inputmethod.KeyKey.choice"/>
+    </choices-outline>
+    <choice id="com.keithli.inputmethod.KeyKey.choice" title="KeyKey for macOS 1.0.16" description="Universal (Apple Silicon + Intel) Cantonese-first Traditional Chinese Input Method and Preferences">
+        <pkg-ref id="com.keithli.inputmethod.KeyKey.pkg"/>
+    </choice>
+    <pkg-ref id="com.keithli.inputmethod.KeyKey.pkg" version="1.0.16" auth="root">KeyKeyMac-component.pkg</pkg-ref>
+</installer-gui-script>

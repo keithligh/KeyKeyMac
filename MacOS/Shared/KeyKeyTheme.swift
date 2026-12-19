@@ -1,6 +1,6 @@
 import AppKit
 
-// MARK: - Theme Palette (Auto / Light / Dark / Classic Yahoo! KeyKey + Custom Colors)
+// MARK: - Theme Palette (Auto / Light / Dark / Classic KeyKey Purple Dark + Custom Colors)
 
 public struct KeyKeyThemePalette {
     public let background: NSColor
@@ -25,7 +25,7 @@ public struct KeyKeyThemePalette {
 
         let base: KeyKeyThemePalette
         if mode == "classic" {
-            // Classic Yahoo! KeyKey deep purple & crisp gold/white palette
+            // Classic KeyKey Purple Dark & crisp gold/white palette
             base = KeyKeyThemePalette(
                 background: NSColor(calibratedRed: 0.17, green: 0.11, blue: 0.28, alpha: 0.96),
                 border: NSColor(calibratedRed: 0.48, green: 0.34, blue: 0.72, alpha: 0.90),

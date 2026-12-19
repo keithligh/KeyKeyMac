@@ -25,6 +25,9 @@ mkdir -p "$UNIV_DIR" "$STAGE_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR/data"
 ln -sfn "$ROOT_DIR/Databases" "$BUILD_DIR/data/Databases"
 
+# Scrub local build-machine paths from Rust & Swift release Mach-O binaries
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${ROOT_DIR}=keykeymac --remap-path-prefix=${HOME}/.cargo=cargo --remap-path-prefix=${HOME}/.rustup=rustup"
+
 echo "=== [1/7] Running Rust Unit Tests (EngineRust) ==="
 "$CARGO_BIN" test --manifest-path "$ROOT_DIR/EngineRust/Cargo.toml"
 
@@ -75,32 +78,34 @@ PREFS_SRCS=(
   "$ROOT_DIR/MacOS/Preferences/PreferencesMain.swift"
 )
 
-echo "=== [3/7] Generating KeyKey.icns & KeyKeyMenuTemplate.pdf ==="
+echo "=== [3/7] Generating KeyKey.icns, KeyKeyMenuTemplate.pdf & docs/assets/keykey-logo.png ==="
 swiftc -O -sdk "$SDK_PATH" \
   "$ROOT_DIR/MacOS/Shared/KeyKeyIconRenderer.swift" \
   "$ROOT_DIR/Tools/IconGen.swift" \
-  -framework AppKit -framework CoreGraphics \
+  -framework AppKit -framework CoreGraphics -framework CoreText \
   -o "$BUILD_DIR/IconGen"
 
 ICONSET_DIR="$BUILD_DIR/KeyKey.iconset"
 rm -rf "$ICONSET_DIR"
-"$BUILD_DIR/IconGen" "$ICONSET_DIR" "$BUILD_DIR/KeyKeyMenuTemplate.pdf"
+"$BUILD_DIR/IconGen" "$ICONSET_DIR" "$BUILD_DIR/KeyKeyMenuTemplate.pdf" "$ROOT_DIR/docs/assets/keykey-logo.png"
 iconutil -c icns "$ICONSET_DIR" -o "$BUILD_DIR/KeyKey.icns"
 
 echo "=== [4/7] Compiling Universal KeyKey (IME) & KeyKeyPreferences (arm64 + x86_64) ==="
 for ARCH in arm64 x86_64; do
   swiftc -O -target "${ARCH}-apple-macos${MIN_MACOS}" -sdk "$SDK_PATH" \
+    -file-prefix-map "$ROOT_DIR"=keykeymac \
     -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
     "${SHARED_SRCS[@]}" "${IME_SRCS[@]}" \
     "$UNIV_DIR/libkeykey_engine.a" \
-    -lsqlite3 -framework CoreFoundation -framework Carbon -framework InputMethodKit -framework AppKit \
+    -lsqlite3 -framework CoreFoundation -framework CoreText -framework Carbon -framework InputMethodKit -framework AppKit \
     -o "$BUILD_DIR/KeyKey-${ARCH}"
 
   swiftc -O -target "${ARCH}-apple-macos${MIN_MACOS}" -sdk "$SDK_PATH" \
+    -file-prefix-map "$ROOT_DIR"=keykeymac \
     -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
     "${SHARED_SRCS[@]}" "${PREFS_SRCS[@]}" \
     "$UNIV_DIR/libkeykey_engine.a" \
-    -lsqlite3 -framework CoreFoundation -framework AppKit -framework SwiftUI -framework CryptoKit \
+    -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework SwiftUI -framework CryptoKit \
     -o "$BUILD_DIR/KeyKeyPreferences-${ARCH}"
 done
 
@@ -140,16 +145,30 @@ cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$PREFS_BUNDLE/Contents/Resources/THIRD_PA
 plutil -lint "$APP_BUNDLE/Contents/Info.plist"
 plutil -lint "$PREFS_BUNDLE/Contents/Info.plist"
 
-codesign --force --deep --sign - "$PREFS_BUNDLE"
-codesign --force --deep --sign - "$APP_BUNDLE"
+# Inside-out code signing (never --deep): supports Developer ID Hardened Runtime or ad-hoc fallback
+if [[ -n "${APPLE_DEV_ID_APP:-}" ]]; then
+  echo "Signing bundles with Developer ID Application: $APPLE_DEV_ID_APP (Hardened Runtime)"
+  codesign --force --options runtime --timestamp --sign "$APPLE_DEV_ID_APP" "$PREFS_BUNDLE"
+  codesign --force --options runtime --timestamp --sign "$APPLE_DEV_ID_APP" "$APP_BUNDLE"
+else
+  echo "Signing bundles ad-hoc (set APPLE_DEV_ID_APP / APPLE_DEV_ID_INSTALLER / APPLE_NOTARY_PROFILE for notarized distribution)"
+  codesign --force --sign - "$PREFS_BUNDLE"
+  codesign --force --sign - "$APP_BUNDLE"
+fi
 codesign --verify --deep --strict "$APP_BUNDLE"
 
-echo "=== [6/7] Offline IME Firewall Audit & Golden KeyKeyMacTests ==="
+echo "=== [6/7] Offline IME Firewall, Binary Path Hygiene & Golden KeyKeyMacTests ==="
 if nm -u "$APP_BUNDLE/Contents/MacOS/KeyKey" | grep -iE 'URLSession|CFNetwork' >/dev/null; then
   echo "[ERROR] Offline IME firewall violation: networking symbol found in KeyKey IME binary!" >&2
   exit 1
 fi
 echo "[PASS] Offline IME firewall verified: 0 URLSession/CFNetwork symbols in KeyKey.app"
+
+if strings "$APP_BUNDLE/Contents/MacOS/KeyKey" "$PREFS_BUNDLE/Contents/MacOS/KeyKeyPreferences" | grep -E '/Users/' >/dev/null; then
+  echo "[ERROR] Binary path leak detected: '/Users/' string embedded in release Mach-O binary!" >&2
+  exit 1
+fi
+echo "[PASS] Binary path hygiene verified: 0 '/Users/' host paths in KeyKey & KeyKeyPreferences"
 
 swiftc -O -sdk "$SDK_PATH" \
   -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
@@ -157,10 +176,10 @@ swiftc -O -sdk "$SDK_PATH" \
   "$ROOT_DIR/MacOS/IME/ToolTipAndToastPanel.swift" \
   "$ROOT_DIR/MacOS/Tests/KeyKeyMacTests.swift" \
   "$UNIV_DIR/libkeykey_engine.a" \
-  -lsqlite3 -framework CoreFoundation -framework AppKit \
+  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit \
   -o "$UNIV_DIR/KeyKeyMacTests"
 
-"$UNIV_DIR/KeyKeyMacTests" "$APP_BUNDLE/Contents/Resources"
+"$UNIV_DIR/KeyKeyMacTests" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE"
 
 if [[ "$INSTALL_USER" -eq 1 ]]; then
   echo "=== Installing KeyKey.app to ~/Library/Input Methods/KeyKey.app ==="
@@ -168,26 +187,77 @@ if [[ "$INSTALL_USER" -eq 1 ]]; then
   rm -rf "$HOME/Library/Input Methods/KeyKey.app"
   cp -R "$APP_BUNDLE" "$HOME/Library/Input Methods/KeyKey.app"
   killall KeyKey 2>/dev/null || true
-  echo "Installed to $HOME/Library/Input Methods/KeyKey.app"
+  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --register-input-source || true
+  echo "Installed and registered $HOME/Library/Input Methods/KeyKey.app"
 fi
 
 if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
-  echo "=== [7/7] Packaging Universal .pkg, .dmg & SHA256SUMS.txt ==="
+  echo "=== [7/7] Packaging Production Distribution .pkg, Slim .dmg & SHA256SUMS.txt ==="
+  PKG_COMP="$BUILD_DIR/KeyKeyMac-component.pkg"
+  PKG_UNSIGNED="$BUILD_DIR/KeyKeyMac-${VERSION}-unsigned.pkg"
   PKG_OUT="$DIST_DIR/KeyKeyMac-${VERSION}.pkg"
   DMG_OUT="$DIST_DIR/KeyKeyMac-${VERSION}-Universal.dmg"
+
+  chmod 755 \
+    "$ROOT_DIR/Packaging/macOS/scripts/preinstall" \
+    "$ROOT_DIR/Packaging/macOS/scripts/postinstall" \
+    "$ROOT_DIR/Packaging/macOS/Uninstall KeyKeyMac.command"
+
+  export COPYFILE_DISABLE=1
+  PKG_ROOT="$BUILD_DIR/pkg-root"
+  PKG_SCRIPTS="$BUILD_DIR/pkg-scripts"
+  rm -rf "$PKG_ROOT" "$PKG_SCRIPTS" "$PKG_COMP" "$PKG_UNSIGNED" "$PKG_OUT"
+  mkdir -p "$PKG_ROOT" "$PKG_SCRIPTS"
+  cp -R -X "$APP_BUNDLE" "$PKG_ROOT/KeyKey.app"
+  cp -X "$ROOT_DIR/Packaging/macOS/scripts/preinstall" "$PKG_SCRIPTS/preinstall"
+  cp -X "$ROOT_DIR/Packaging/macOS/scripts/postinstall" "$PKG_SCRIPTS/postinstall"
+  chmod 755 "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall"
+
   pkgbuild \
-    --component "$APP_BUNDLE" \
+    --root "$PKG_ROOT" \
+    --component-plist "$ROOT_DIR/Packaging/macOS/component.plist" \
+    --scripts "$PKG_SCRIPTS" \
     --install-location "/Library/Input Methods" \
     --identifier "com.keithli.inputmethod.KeyKey.pkg" \
     --version "$VERSION" \
-    "$PKG_OUT"
+    "$PKG_COMP"
+
+  PKG_RES="$BUILD_DIR/pkg-resources"
+  rm -rf "$PKG_RES"
+  mkdir -p "$PKG_RES"
+  cp -R "$ROOT_DIR/Packaging/macOS/Resources/." "$PKG_RES/"
+  # Combine MIT License + Third-Party Notices for the Installer License screen
+  cat "$ROOT_DIR/LICENSE.txt" > "$PKG_RES/LICENSE_AND_NOTICES.txt"
+  printf "\n\n================================================================================\n\n" >> "$PKG_RES/LICENSE_AND_NOTICES.txt"
+  cat "$ROOT_DIR/THIRD_PARTY_NOTICES.md" >> "$PKG_RES/LICENSE_AND_NOTICES.txt"
+
+  productbuild \
+    --distribution "$ROOT_DIR/Packaging/macOS/Distribution.xml" \
+    --resources "$PKG_RES" \
+    --package-path "$BUILD_DIR" \
+    "$PKG_UNSIGNED"
+
+  if [[ -n "${APPLE_DEV_ID_INSTALLER:-}" ]]; then
+    echo "Signing installer package with Developer ID Installer: $APPLE_DEV_ID_INSTALLER"
+    productsign --timestamp --sign "$APPLE_DEV_ID_INSTALLER" "$PKG_UNSIGNED" "$PKG_OUT"
+    rm -f "$PKG_UNSIGNED"
+    if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+      echo "Submitting $PKG_OUT for Apple Notarization (profile: $APPLE_NOTARY_PROFILE)..."
+      xcrun notarytool submit "$PKG_OUT" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+      xcrun stapler staple "$PKG_OUT"
+    fi
+  else
+    mv "$PKG_UNSIGNED" "$PKG_OUT"
+  fi
 
   DMG_STAGE="$BUILD_DIR/dmg-stage"
   rm -rf "$DMG_STAGE" "$DMG_OUT"
   mkdir -p "$DMG_STAGE"
-  cp -R "$APP_BUNDLE" "$DMG_STAGE/KeyKey.app"
   cp "$PKG_OUT" "$DMG_STAGE/"
-  cp "$ROOT_DIR/LICENSE.txt" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$DMG_STAGE/"
+  cp "$ROOT_DIR/Packaging/macOS/Uninstall KeyKeyMac.command" "$DMG_STAGE/"
+  chmod 755 "$DMG_STAGE/Uninstall KeyKeyMac.command"
+  cp "$ROOT_DIR/README.md" "$ROOT_DIR/README.zh-HK.md" "$ROOT_DIR/LICENSE.txt" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$DMG_STAGE/"
+
   for attempt in 1 2 3; do
     if hdiutil create -volname "KeyKeyMac ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT"; then
       break
@@ -198,7 +268,16 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
     sleep 2
   done
 
+  if [[ -n "${APPLE_DEV_ID_APP:-}" ]]; then
+    codesign --force --timestamp --sign "$APPLE_DEV_ID_APP" "$DMG_OUT"
+    if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+      xcrun notarytool submit "$DMG_OUT" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+      xcrun stapler staple "$DMG_OUT"
+    fi
+  fi
+
   (cd "$DIST_DIR" && shasum -a 256 "KeyKeyMac-${VERSION}.pkg" "KeyKeyMac-${VERSION}-Universal.dmg" > SHA256SUMS.txt)
+  ls -lh "$PKG_OUT" "$DMG_OUT"
   cat "$DIST_DIR/SHA256SUMS.txt"
 fi
 

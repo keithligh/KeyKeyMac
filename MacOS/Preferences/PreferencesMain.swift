@@ -142,7 +142,7 @@ final class KeyKeyPreferencesAppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "KeyKeyMac v\(KeyKeyLocalization.appVersion) — \(st.t("偏好設定", "偏好设置", "Preferences"))"
+        win.title = "KeyKey — \(st.t("偏好設定", "偏好设置", "Preferences"))"
         win.minSize = NSSize(width: 820, height: 620)
         win.center()
         win.contentView = NSHostingView(rootView: PreferencesRootView(store: st, onClose: {
@@ -162,7 +162,7 @@ final class KeyKeyPreferencesAppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         guard (filename as NSString).pathExtension.lowercased() == "cin", let st = store else { return false }
-        st.activeTab = .generic
+        st.selectTab(.generic)
         _ = st.importCin(from: filename)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -188,7 +188,7 @@ final class KeyKeyPreferencesAppDelegate: NSObject, NSApplicationDelegate {
                 selectTabByName(args[i + 1], store: store)
                 i += 2
             } else if args[i] == "--import-cin", i + 1 < args.count {
-                store.activeTab = .generic
+                store.selectTab(.generic)
                 _ = store.importCin(from: args[i + 1])
                 i += 2
             } else {
