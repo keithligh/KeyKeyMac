@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Carbon.HIToolbox
 
 // MARK: - KeyKeyMac Golden Verification Suite (Ported from KeyKeyCoreTests.cpp Sections 1–34 + macOS Contracts)
 
@@ -382,8 +383,20 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 expect((plistObj["LSUIElement"] as? Bool) == true, "S12: KeyKey.app Info.plist uses LSUIElement = true (allows NSPanel Floating Bar)")
                 expect(plistObj["LSBackgroundOnly"] == nil, "S12: KeyKey.app Info.plist omits LSBackgroundOnly (would prohibit NSPanel windows)")
                 expect((plistObj["TISIconIsTemplate"] as? Bool) == true, "S12: KeyKey.app Info.plist marks menu bar icon as monochrome template")
+                expect((plistObj["CFBundleVersion"] as? String) == "1017", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1017 for LaunchServices cache invalidation")
                 expect((plistObj["TICapsLockLanguageSwitchCapable"] as? Bool) == true, "S12: KeyKey.app Info.plist declares TICapsLockLanguageSwitchCapable = true")
-                expect(plistObj["ComponentInputModeDict"] != nil, "S12: KeyKey.app Info.plist declares ComponentInputModeDict for selectable Traditional Chinese mode")
+                if let modeDict = plistObj["ComponentInputModeDict"] as? [String: Any],
+                   let modeList = modeDict["tsInputModeListKey"] as? [String: Any],
+                   let mainMode = modeList["com.keithli.inputmethod.KeyKey.Main"] as? [String: Any] {
+                    expect((mainMode["TISInputSourceID"] as? String) == "com.keithli.inputmethod.KeyKey.Main"
+                        && (mainMode["tsInputModeScriptKey"] as? String) == "smTradChinese"
+                        && (mainMode["tsInputModeMenuIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf"
+                        && (mainMode["tsInputModeAlternateMenuIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf"
+                        && (mainMode["tsInputModePaletteIconFileKey"] as? String) == "KeyKeyMenuTemplate.pdf",
+                           "S12: ComponentInputModeDict declares complete Main mode metadata and menu/alternate/palette icons")
+                } else {
+                    expect(false, "S12: KeyKey.app Info.plist declares ComponentInputModeDict Main mode dictionary")
+                }
                 expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
                 expect(!plistContainsForbiddenBrand(plistObj), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
 
@@ -474,6 +487,19 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         expect(fbCtrl.isVisible, "S12: FloatingBarController re-shows panel when re-enabled")
         fbCtrl.hide()
         expect(!fbCtrl.isVisible, "S12: FloatingBarController hides panel on explicit hide()")
+
+        // Active-menu TIS contract check: includeAllInstalled == false returns only active menu sources
+        let activeList = (TISCreateInputSourceList(nil, false)?.takeRetainedValue() as? [TISInputSource]) ?? []
+        let hasActiveSelectable = activeList.contains { src in
+            guard let selRaw = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsSelectCapable),
+                  let enRaw = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsEnabled) else {
+                return false
+            }
+            return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(selRaw).takeUnretainedValue())
+                && CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(enRaw).takeUnretainedValue())
+        }
+        expect(activeList.isEmpty || hasActiveSelectable,
+               "S12: TISCreateInputSourceList(nil, false) returns active selectable keyboard source(s) in GUI sessions (count=\(activeList.count))")
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")

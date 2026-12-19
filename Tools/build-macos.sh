@@ -199,7 +199,7 @@ swiftc -O -sdk "$SDK_PATH" \
   "$ROOT_DIR/MacOS/IME/FloatingBarPanel.swift" \
   "$ROOT_DIR/MacOS/Tests/KeyKeyMacTests.swift" \
   "$UNIV_DIR/libkeykey_engine.a" \
-  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit \
+  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework Carbon \
   -o "$UNIV_DIR/KeyKeyMacTests"
 
 "$UNIV_DIR/KeyKeyMacTests" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE"

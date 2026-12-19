@@ -9,94 +9,21 @@ private func registerAndEnableInputSource(shouldSelect: Bool) -> Int32 {
         return 1
     }
     let regStatus = TISRegisterInputSource(bundleURL as CFURL)
-    let modeType = kTISTypeKeyboardInputMode as String
-    let bundleID = KeyKeyTISInputSources.bundleID
-    let mainModeID = KeyKeyTISInputSources.mainModeID
-
-    // Query sources via shared SSOT helper, preferring entries belonging to this exact bundle path.
-    let initialSources = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL)
-    let initialParent = initialSources.first(where: {
-        KeyKeyTISInputSources.isParentSource($0) && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnableCapable)
-    })
-    let initialMode = initialSources.first(where: {
-        KeyKeyTISInputSources.string($0, kTISPropertyInputSourceID) == mainModeID
-            && (KeyKeyTISInputSources.string($0, kTISPropertyInputSourceType) ?? "") == modeType
-            && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnableCapable)
-    }) ?? initialSources.first(where: {
-        (KeyKeyTISInputSources.string($0, kTISPropertyInputSourceType) ?? "") == modeType
-            && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnableCapable)
-    })
-
-    let parentAlreadyEnabled = initialParent.map { KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnabled) } ?? true
-    let modeAlreadyEnabled = initialMode.map { KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnabled) } ?? false
-
-    var enableSummary = "already_enabled"
-    if !(parentAlreadyEnabled && modeAlreadyEnabled) {
-        if modeAlreadyEnabled && !parentAlreadyEnabled, let parent = initialParent {
-            // Child mode is enabled under a disabled parent — enable the parent so Main becomes selectable.
-            let st = TISEnableInputSource(parent)
-            enableSummary = "requested_parent=\(st == noErr ? "ok" : "err(\(st))")"
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-        } else if let mode = initialMode {
-            // Request enable on the child Input Mode once (modern macOS delegates to a single
-            // System Settings confirmation that enables both parent + mode). If the OS synchronously
-            // rejects enabling the mode before its parent (st != noErr), enable the parent first.
-            let tid = KeyKeyTISInputSources.string(mode, kTISPropertyInputSourceID) ?? mainModeID
-            let st = TISEnableInputSource(mode)
-            if st != noErr, !parentAlreadyEnabled, let parent = initialParent {
-                let pSt = TISEnableInputSource(parent)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-                let refreshed = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL)
-                let refreshedMode = refreshed.first(where: {
-                    KeyKeyTISInputSources.string($0, kTISPropertyInputSourceID) == tid
-                        && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnableCapable)
-                }) ?? mode
-                let mSt = TISEnableInputSource(refreshedMode)
-                enableSummary = "requested_parent(\(pSt))+mode(\(tid))=\(mSt == noErr ? "ok" : "err(\(mSt))")"
-            } else {
-                enableSummary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
-            }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            // If the child mode enabled synchronously while the parent remained disabled, enable the parent too.
-            let midSources = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL)
-            let midModeEnabled = midSources.contains(where: {
-                (KeyKeyTISInputSources.string($0, kTISPropertyInputSourceType) ?? "") == modeType
-                    && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnabled)
-            })
-            if midModeEnabled,
-               let midParent = midSources.first(where: {
-                   KeyKeyTISInputSources.isParentSource($0)
-                       && KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnableCapable)
-                       && !KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnabled)
-               }) {
-                _ = TISEnableInputSource(midParent)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            }
-        } else if let parent = initialParent {
-            let tid = KeyKeyTISInputSources.string(parent, kTISPropertyInputSourceID) ?? bundleID
-            let st = TISEnableInputSource(parent)
-            enableSummary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-        } else {
-            enableSummary = "no_enable_capable_source"
-        }
-    }
-
-    let afterSources = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL)
-    let selectableTarget = KeyKeyTISInputSources.pickSelectableTarget(from: afterSources)
-    let isEnabledNow = KeyKeyTISInputSources.isParentEnabled(in: afterSources)
-        && (selectableTarget.map { KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsEnabled) } ?? false)
+    let enableSummary = KeyKeyTISInputSources.requestEnableMainMode(preferredBundleURL: bundleURL)
+    let activeTarget = KeyKeyTISInputSources.activeSelectableTarget(preferredBundleURL: bundleURL)
+    let isEnabledNow = (activeTarget != nil)
+    let installedSources = KeyKeyTISInputSources.findSources(preferredBundleURL: bundleURL, includeAllInstalled: true)
 
     var selectSummary = ""
     if shouldSelect {
-        if let target = selectableTarget, isEnabledNow {
-            let st = TISSelectInputSource(target)
-            let tid = KeyKeyTISInputSources.string(target, kTISPropertyInputSourceID) ?? bundleID
-            selectSummary = ", select(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
-        } else if selectableTarget != nil {
+        if let target = activeTarget {
+            let ok = KeyKeyTISInputSources.selectIfEnabled(preferredBundleURL: bundleURL)
+            let tid = KeyKeyTISInputSources.string(target, kTISPropertyInputSourceID) ?? KeyKeyTISInputSources.mainModeID
+            selectSummary = ", select(\(tid))=\(ok ? "ok" : "err")"
+        } else if KeyKeyTISInputSources.pickSelectableTarget(from: installedSources) != nil {
             selectSummary = ", select=pending_user_approval_in_system_settings"
         } else {
-            let desc = afterSources.map {
+            let desc = installedSources.map {
                 let id = KeyKeyTISInputSources.string($0, kTISPropertyInputSourceID) ?? "?"
                 let tp = KeyKeyTISInputSources.string($0, kTISPropertyInputSourceType) ?? "?"
                 let sc = KeyKeyTISInputSources.bool($0, kTISPropertyInputSourceIsSelectCapable)
@@ -107,7 +34,7 @@ private func registerAndEnableInputSource(shouldSelect: Bool) -> Int32 {
         }
     }
 
-    print("[KeyKey] Registered \(bundleURL.path) (status=\(regStatus)), enable=\(enableSummary), enabledNow=\(isEnabledNow) (sources=\(afterSources.count))\(selectSummary)")
+    print("[KeyKey] Registered \(bundleURL.path) (status=\(regStatus)), enable=\(enableSummary), enabledNow=\(isEnabledNow) (sources=\(installedSources.count))\(selectSummary)")
     return regStatus == noErr ? 0 : 1
 }
 

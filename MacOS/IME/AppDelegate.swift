@@ -34,7 +34,10 @@ internal enum KeyKeyTISInputSources {
             || stype == (kTISTypeKeyboardInputMethodWithoutModes as String)
     }
 
-    static func findSources(preferredBundleURL: URL? = Bundle.main.bundleURL) -> [TISInputSource] {
+    static func findSources(
+        preferredBundleURL: URL? = Bundle.main.bundleURL,
+        includeAllInstalled: Bool = true
+    ) -> [TISInputSource] {
         let targetID = bundleID
         let mainID = mainModeID
         let prefPrefix = preferredBundleURL.map { $0.standardizedFileURL.path + "/" }
@@ -42,7 +45,7 @@ internal enum KeyKeyTISInputSources {
         var order: [String] = []
 
         func appendMatches(_ filter: CFDictionary) {
-            guard let list = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource] else {
+            guard let list = TISCreateInputSourceList(filter, includeAllInstalled)?.takeRetainedValue() as? [TISInputSource] else {
                 return
             }
             for src in list {
@@ -72,11 +75,6 @@ internal enum KeyKeyTISInputSources {
             .map { $0.0 }
     }
 
-    static func isParentEnabled(in sources: [TISInputSource]) -> Bool {
-        return sources.first(where: { isParentSource($0) })
-            .map { bool($0, kTISPropertyInputSourceIsEnabled) } ?? true
-    }
-
     static func pickSelectableTarget(from sources: [TISInputSource]) -> TISInputSource? {
         let mainID = mainModeID
         return sources.first(where: {
@@ -91,6 +89,28 @@ internal enum KeyKeyTISInputSources {
                 && bool($0, kTISPropertyInputSourceIsSelectCapable)
         }) ?? sources.first(where: {
             bool($0, kTISPropertyInputSourceIsSelectCapable)
+        })
+    }
+
+    /// Queries ONLY active input menu entries (`includeAllInstalled: false`) per TextInputSources.h.
+    /// Immune to macOS 12+ false-positive `kTISPropertyInputSourceIsEnabled == true` from `tsInputModeDefaultStateKey`.
+    static func activeSelectableTarget(preferredBundleURL: URL? = Bundle.main.bundleURL) -> TISInputSource? {
+        let activeSources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
+        let mainID = mainModeID
+        return activeSources.first(where: {
+            string($0, kTISPropertyInputSourceID) == mainID
+                && bool($0, kTISPropertyInputSourceIsSelectCapable)
+                && bool($0, kTISPropertyInputSourceIsEnabled)
+        }) ?? activeSources.first(where: {
+            bool($0, kTISPropertyInputSourceIsSelectCapable)
+                && bool($0, kTISPropertyInputSourceIsEnabled)
+        })
+    }
+
+    static func isParentActiveInList(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
+        let activeSources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
+        return activeSources.contains(where: {
+            isParentSource($0) && bool($0, kTISPropertyInputSourceIsEnabled)
         })
     }
 
@@ -111,23 +131,73 @@ internal enum KeyKeyTISInputSources {
     }
 
     static func isEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        let sources = findSources(preferredBundleURL: preferredBundleURL)
-        guard isParentEnabled(in: sources) else { return false }
-        return sources.contains {
-            bool($0, kTISPropertyInputSourceIsSelectCapable)
-                && bool($0, kTISPropertyInputSourceIsEnabled)
-        }
+        return activeSelectableTarget(preferredBundleURL: preferredBundleURL) != nil
     }
 
     @discardableResult
     static func selectIfEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        let sources = findSources(preferredBundleURL: preferredBundleURL)
-        guard isParentEnabled(in: sources),
-              let target = pickSelectableTarget(from: sources),
-              bool(target, kTISPropertyInputSourceIsEnabled) else {
+        guard let target = activeSelectableTarget(preferredBundleURL: preferredBundleURL) else {
             return false
         }
         return TISSelectInputSource(target) == noErr
+    }
+
+    /// Requests enabling the selectable child mode (`com.keithli.inputmethod.KeyKey.Main`) whenever it is
+    /// absent from the user's active input menu (`includeAllInstalled: false`). Never skips the child mode
+    /// based on `tsInputModeDefaultStateKey` `IsEnabled == true` from `includeAllInstalled: true`.
+    static func requestEnableMainMode(preferredBundleURL: URL? = Bundle.main.bundleURL) -> String {
+        if isEnabled(preferredBundleURL: preferredBundleURL) {
+            return "already_enabled"
+        }
+
+        let modeType = kTISTypeKeyboardInputMode as String
+        let installed = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
+        let installedMode = installed.first(where: {
+            string($0, kTISPropertyInputSourceID) == mainModeID
+                && (string($0, kTISPropertyInputSourceType) ?? "") == modeType
+                && bool($0, kTISPropertyInputSourceIsEnableCapable)
+        }) ?? installed.first(where: {
+            (string($0, kTISPropertyInputSourceType) ?? "") == modeType
+                && bool($0, kTISPropertyInputSourceIsEnableCapable)
+        })
+        let installedParent = installed.first(where: {
+            isParentSource($0) && bool($0, kTISPropertyInputSourceIsEnableCapable)
+        })
+
+        let summary: String
+        if let mode = installedMode {
+            let tid = string(mode, kTISPropertyInputSourceID) ?? mainModeID
+            let st = TISEnableInputSource(mode)
+            if st != noErr, let parent = installedParent {
+                let pSt = TISEnableInputSource(parent)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+                let refreshed = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
+                let refreshedMode = refreshed.first(where: {
+                    string($0, kTISPropertyInputSourceID) == tid
+                        && bool($0, kTISPropertyInputSourceIsEnableCapable)
+                }) ?? mode
+                let mSt = TISEnableInputSource(refreshedMode)
+                summary = "requested_parent(\(pSt))+mode(\(tid))=\(mSt == noErr ? "ok" : "err(\(mSt))")"
+            } else {
+                summary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            if isEnabled(preferredBundleURL: preferredBundleURL),
+               !isParentActiveInList(preferredBundleURL: preferredBundleURL),
+               let parent = installedParent {
+                _ = TISEnableInputSource(parent)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+            }
+        } else if let parent = installedParent {
+            let tid = string(parent, kTISPropertyInputSourceID) ?? bundleID
+            let st = TISEnableInputSource(parent)
+            summary = "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")"
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        } else {
+            summary = "no_enable_capable_source"
+        }
+
+        return summary
     }
 }
 

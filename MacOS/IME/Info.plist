@@ -21,7 +21,7 @@
     <key>CFBundleShortVersionString</key>
     <string>1.0.16</string>
     <key>CFBundleVersion</key>
-    <string>1016</string>
+    <string>1017</string>
     <key>InputMethodConnectionName</key>
     <string>KeyKey_1_Connection</string>
     <key>InputMethodServerControllerClass</key>
@@ -63,6 +63,8 @@
                 <string>com.keithli.inputmethod.KeyKey.Main</string>
                 <key>TISIntendedLanguage</key>
                 <string>zh-Hant</string>
+                <key>tsInputModeAlternateMenuIconFileKey</key>
+                <string>KeyKeyMenuTemplate.pdf</string>
                 <key>tsInputModeCharacterRepertoireKey</key>
                 <array>
                     <string>Hant</string>
@@ -72,6 +74,8 @@
                 <true/>
                 <key>tsInputModeIsVisibleKey</key>
                 <true/>
+                <key>tsInputModeKeyEquivalentModifiersKey</key>
+                <integer>4608</integer>
                 <key>tsInputModeMenuIconFileKey</key>
                 <string>KeyKeyMenuTemplate.pdf</string>
                 <key>tsInputModePaletteIconFileKey</key>
