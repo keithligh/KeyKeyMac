@@ -390,7 +390,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1020", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1020 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1021", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1021 for LaunchServices cache invalidation")
+                expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
                 expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
@@ -518,6 +519,40 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         fbCtrl.hide()
         expect(!fbCtrl.isVisible, "S12: FloatingBarController hides panel on explicit hide()")
 
+        // Atomic bundle deployer unit tests (fresh install + RENAME_SWAP in-place upgrade)
+        do {
+            let deployRoot = URL(fileURLWithPath: tempUser).appendingPathComponent("AtomicDeployTest", isDirectory: true)
+            let staged1 = deployRoot.appendingPathComponent("stage1/KeyKey.app", isDirectory: true)
+            let target = deployRoot.appendingPathComponent("InputMethods/KeyKey.app", isDirectory: true)
+            try? fm.createDirectory(at: staged1.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try? "v1".write(to: staged1.appendingPathComponent("Contents/marker.txt"), atomically: true, encoding: .utf8)
+
+            var freshOk = false
+            do {
+                try KeyKeyBundleDeployer.deployBundleAtomically(stagedPath: staged1.path, targetPath: target.path)
+                let marker1 = try String(contentsOf: target.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+                freshOk = (marker1 == "v1") && !fm.fileExists(atPath: staged1.path)
+            } catch {
+                freshOk = false
+            }
+            expect(freshOk, "S12: KeyKeyBundleDeployer deploys fresh bundle atomically to non-existent target")
+
+            let staged2 = deployRoot.appendingPathComponent("stage2/KeyKey.app", isDirectory: true)
+            try? fm.createDirectory(at: staged2.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try? "v2".write(to: staged2.appendingPathComponent("Contents/marker.txt"), atomically: true, encoding: .utf8)
+
+            var swapOk = false
+            do {
+                try KeyKeyBundleDeployer.deployBundleAtomically(stagedPath: staged2.path, targetPath: target.path)
+                let marker2 = try String(contentsOf: target.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+                let displaced = try? String(contentsOf: staged2.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+                swapOk = (marker2 == "v2") && (displaced == "v1" || !fm.fileExists(atPath: staged2.path))
+            } catch {
+                swapOk = false
+            }
+            expect(swapOk, "S12: KeyKeyBundleDeployer atomically swaps existing target bundle via RENAME_SWAP without disappearance window")
+        }
+
         // Non-destructive installer postinstall contract: never kill ExtensionKit KeyboardSettings or TextInput agents
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -535,6 +570,10 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && postinstallScript.contains("KeyKey.app.tgz")
                    && postinstallScript.contains("LEGACY_SYS_APP=\"/Library/Input Methods/KeyKey.app\""),
                    "S12: postinstall deploys KeyKey.app.tgz into $CONSOLE_HOME/Library/Input Methods (kUserDomain) and cleans legacy /Library/Input Methods/KeyKey.app")
+            expect(postinstallScript.contains("id -gn \"$CONSOLE_USER\"")
+                   && postinstallScript.contains("--deploy-bundle")
+                   && !postinstallScript.contains("rm -rf \"$USER_APP\"\n            if /usr/bin/tar"),
+                   "S12: postinstall resolves primary group via id -gn and uses atomic --deploy-bundle swap instead of pre-extract rm -rf")
             expect(postinstallScript.contains("--register-input-source")
                    && !postinstallScript.contains("--register-input-source --select")
                    && postinstallScript.contains("--select-on-launch")
@@ -544,15 +583,18 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             expect(false, "S12: Packaging/macOS/scripts/postinstall readable at \(postinstallURL.path)")
         }
 
-        // Verify AppDelegate heals stale HIToolbox AppleInputSourcesInUIOrderPasteboard in-process before broadcasting
+        // Verify AppDelegate heals stale HIToolbox AppleEnabledInputSourcesPasteboard + AppleInputSourcesInUIOrderPasteboard in-process and always broadcasts 'isen' on forceInstalledNotify
         let appDelegateURL = repoRoot.appendingPathComponent("MacOS/IME/AppDelegate.swift")
         if let appDelegateSrc = try? String(contentsOf: appDelegateURL, encoding: .utf8) {
             expect(appDelegateSrc.contains("AppleInputSourcesInUIOrderPasteboard")
                    && appDelegateSrc.contains("AppleInputSourcesInUIOrderFlavor")
                    && appDelegateSrc.contains("rebuildUIOrderPasteboardInProcess")
+                   && appDelegateSrc.contains("defer { dlclose(handle) }")
+                   && appDelegateSrc.contains("TISCreateInputSourceList(nil, false)")
+                   && appDelegateSrc.contains("forceInstalledNotify && enabledInPrefs")
                    && appDelegateSrc.contains("AppleInstalledInputSourcesChangedNotification")
                    && appDelegateSrc.contains("AppleEnabledInputSourcesChangedNotification"),
-                   "S12: AppDelegate populates HIToolbox AppleInputSourcesInUIOrderPasteboard in-process and broadcasts invalidation notifications")
+                   "S12: AppDelegate repopulates enabled/UIOrder pasteboards in-process (closing dlopen) and unconditionally broadcasts 'isen' on forceInstalledNotify")
             expect(appDelegateSrc.contains("--select-on-launch")
                    && appDelegateSrc.contains("selectInputSourceNotificationName")
                    && appDelegateSrc.contains("handleSelectInputSourceRequest"),
@@ -564,12 +606,21 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let buildScriptURL = repoRoot.appendingPathComponent("Tools/build-macos.sh")
         if let buildScriptSrc = try? String(contentsOf: buildScriptURL, encoding: .utf8) {
             expect(buildScriptSrc.contains("\"$USER_CACHE_DIR\"/*/com.apple.IntlDataCache.le*")
+                   && buildScriptSrc.contains("--deploy-bundle")
                    && !buildScriptSrc.contains("--register-input-source --select")
                    && buildScriptSrc.contains("--select-on-launch")
                    && buildScriptSrc.contains("--select-running"),
-                   "S12: build-macos.sh --install-user flushes per-container IntlDataCache.le* caches and uses post-IMKServer --select-on-launch/--select-running")
+                   "S12: build-macos.sh --install-user uses atomic --deploy-bundle, flushes per-container IntlDataCache.le* caches, and uses post-IMKServer --select-on-launch/--select-running")
         } else {
             expect(false, "S12: Tools/build-macos.sh readable at \(buildScriptURL.path)")
+        }
+
+        let uninstallScriptURL = repoRoot.appendingPathComponent("Packaging/macOS/Uninstall KeyKeyMac.command")
+        if let uninstallScriptSrc = try? String(contentsOf: uninstallScriptURL, encoding: .utf8) {
+            expect(uninstallScriptSrc.contains("\"$user_cache_dir\"/*/com.apple.IntlDataCache.le*"),
+                   "S12: Uninstall KeyKeyMac.command flushes per-container IntlDataCache.le* caches alongside top-level cache")
+        } else {
+            expect(false, "S12: Packaging/macOS/Uninstall KeyKeyMac.command readable at \(uninstallScriptURL.path)")
         }
     }
 

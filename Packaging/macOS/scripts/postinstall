@@ -15,6 +15,7 @@ killall KeyKey >/dev/null 2>&1 || true
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ "$CONSOLE_USER" != "_mbsetupuser" ]; then
     CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+    CONSOLE_GROUP="$(id -gn "$CONSOLE_USER" 2>/dev/null || echo staff)"
     CONSOLE_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
     if [ -z "$CONSOLE_HOME" ] && [ -d "/Users/$CONSOLE_USER" ]; then
         CONSOLE_HOME="/Users/$CONSOLE_USER"
@@ -23,17 +24,28 @@ if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" 
     if [ -n "$CONSOLE_HOME" ] && [ "$CONSOLE_HOME" != "/" ] && [ -d "$CONSOLE_HOME" ]; then
         USER_IM_DIR="$CONSOLE_HOME/Library/Input Methods"
         USER_APP="$USER_IM_DIR/KeyKey.app"
-        mkdir -p "$USER_IM_DIR"
-        chown "$CONSOLE_USER:staff" "$USER_IM_DIR" >/dev/null 2>&1 || true
+        USER_CACHES_DIR="$CONSOLE_HOME/Library/Caches"
+        mkdir -p "$USER_IM_DIR" "$USER_CACHES_DIR"
+        chown "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_IM_DIR" >/dev/null 2>&1 || true
 
         if [ -f "$STAGING_TGZ" ]; then
-            rm -rf "$USER_APP"
-            if /usr/bin/tar -xzf "$STAGING_TGZ" -C "$USER_IM_DIR"; then
-                chown -R "$CONSOLE_USER:staff" "$USER_APP" >/dev/null 2>&1 || true
-                chmod -R u+rwX,go+rX "$USER_APP" >/dev/null 2>&1 || true
-                xattr -dr com.apple.quarantine "$USER_APP" >/dev/null 2>&1 || true
-                rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
+            STAGE_TMP="$(mktemp -d "$USER_CACHES_DIR/com.keithli.KeyKey.stage.XXXXXX" 2>/dev/null || mktemp -d "/tmp/com.keithli.KeyKey.stage.XXXXXX")"
+            if [ -n "$STAGE_TMP" ] && /usr/bin/tar -xzf "$STAGING_TGZ" -C "$STAGE_TMP" && [ -d "$STAGE_TMP/KeyKey.app" ]; then
+                chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$STAGE_TMP" >/dev/null 2>&1 || true
+                chmod -R u+rwX,go+rX "$STAGE_TMP/KeyKey.app" >/dev/null 2>&1 || true
+                xattr -dr com.apple.quarantine "$STAGE_TMP/KeyKey.app" >/dev/null 2>&1 || true
+                if "$STAGE_TMP/KeyKey.app/Contents/MacOS/KeyKey" --deploy-bundle "$STAGE_TMP/KeyKey.app" "$USER_APP"; then
+                    chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_APP" >/dev/null 2>&1 || true
+                    rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
+                else
+                    rm -rf "$USER_APP"
+                    if mv "$STAGE_TMP/KeyKey.app" "$USER_APP"; then
+                        chown -R "$CONSOLE_USER:$CONSOLE_GROUP" "$USER_APP" >/dev/null 2>&1 || true
+                        rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
+                    fi
+                fi
             fi
+            rm -rf "$STAGE_TMP" >/dev/null 2>&1 || true
         fi
 
         # Unregister and remove any legacy /Library/Input Methods/KeyKey.app so zero shadow bundle remains.

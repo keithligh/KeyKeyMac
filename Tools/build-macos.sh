@@ -214,9 +214,11 @@ if [[ "$INSTALL_USER" -eq 1 ]]; then
   echo "=== Installing KeyKey.app to ~/Library/Input Methods/KeyKey.app ==="
   killall KeyKeyPreferences 2>/dev/null || true
   killall KeyKey 2>/dev/null || true
-  mkdir -p "$HOME/Library/Input Methods"
-  rm -rf "$HOME/Library/Input Methods/KeyKey.app"
-  cp -R "$APP_BUNDLE" "$HOME/Library/Input Methods/KeyKey.app"
+  mkdir -p "$HOME/Library/Input Methods" "$HOME/Library/Caches"
+  INSTALL_STAGE="$(mktemp -d "$HOME/Library/Caches/com.keithli.KeyKey.stage.XXXXXX")"
+  cp -R "$APP_BUNDLE" "$INSTALL_STAGE/KeyKey.app"
+  "$APP_BUNDLE/Contents/MacOS/KeyKey" --deploy-bundle "$INSTALL_STAGE/KeyKey.app" "$HOME/Library/Input Methods/KeyKey.app"
+  rm -rf "$INSTALL_STAGE"
   USER_CACHE_DIR="$(/usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
   case "$USER_CACHE_DIR" in
     /var/folders/*|/private/var/folders/*)

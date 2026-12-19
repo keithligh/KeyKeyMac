@@ -200,11 +200,15 @@ internal enum KeyKeyTISInputSources {
     private static func rebuildUIOrderPasteboardInProcess() {
         let path = "/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox"
         guard let handle = dlopen(path, RTLD_LAZY) else { return }
+        defer { dlclose(handle) }
         if let invSym = dlsym(handle, "_InvalidateAllEnabledInputSourceState") {
             typealias InvFn = @convention(c) () -> Void
             let invFn = unsafeBitCast(invSym, to: InvFn.self)
             invFn()
         }
+        // Repopulate HIToolbox's IntlDataCache.le.kbdx and AppleEnabledInputSourcesPasteboard
+        // synchronously in-process before rebuilding AppleInputSourcesInUIOrderPasteboard.
+        _ = TISCreateInputSourceList(nil, false)?.takeRetainedValue()
         if let copySym = dlsym(handle, "_TSMCopySelectableInputSourcesInUIOrder") {
             typealias CopyFn = @convention(c) () -> Unmanaged<CFArray>?
             let copyFn = unsafeBitCast(copySym, to: CopyFn.self)
@@ -212,13 +216,12 @@ internal enum KeyKeyTISInputSources {
         }
     }
 
-    /// Heals stale session-wide `HIToolbox` `"AppleInputSourcesInUIOrderPasteboard"` entries
-    /// (for example after reinstalling or upgrading `KeyKey.app` while `com.apple.inputsources`
-    /// already lists `KeyKey`). Populates the pasteboard in-process right after `PasteboardClear`
-    /// and BEFORE broadcasting distributed invalidation notifications so running menu/switcher
-    /// agents read the populated `[..., KeyKey]` array instead of racing an empty pasteboard.
-    /// Loop-safe: once `KeyKey` is present in the UI-order pasteboard, subsequent calls return
-    /// `false` immediately.
+    /// Heals stale session-wide `HIToolbox` `"AppleEnabledInputSourcesPasteboard"` and
+    /// `"AppleInputSourcesInUIOrderPasteboard"` entries and broadcasts both `'isin'` and `'isen'`
+    /// invalidation notifications so already-running apps set `sEnabledInputSourcesInvalidated`
+    /// and refresh `sKeyboardInputSourcesArray`.
+    /// Loop-safe: runtime callers pass `forceInstalledNotify: false` and return `false`
+    /// immediately once `KeyKey` is present in the UI-order pasteboard.
     @discardableResult
     static func synchronizeSessionUIOrderPasteboard(forceInstalledNotify: Bool) -> Bool {
         let enabledInPrefs = isInEnabledInputSourcePrefs()
@@ -227,7 +230,8 @@ internal enum KeyKeyTISInputSources {
             return false
         }
 
-        if missingFromUIOrder {
+        let shouldRebuildAndBroadcastEnabled = missingFromUIOrder || (forceInstalledNotify && enabledInPrefs)
+        if shouldRebuildAndBroadcastEnabled {
             clearPasteboard(named: enabledPasteboardName)
             clearPasteboard(named: uiOrderPasteboardName)
             rebuildUIOrderPasteboardInProcess()
@@ -242,7 +246,7 @@ internal enum KeyKeyTISInputSources {
                 deliverImmediately: true
             )
         }
-        if missingFromUIOrder {
+        if shouldRebuildAndBroadcastEnabled {
             dnc.postNotificationName(
                 NSNotification.Name("AppleEnabledInputSourcesChangedNotification"),
                 object: nil,

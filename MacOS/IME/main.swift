@@ -73,6 +73,22 @@ private func selectRunningInputSource() -> Int32 {
 
 // Entry point for KeyKey.app InputMethodKit server process (plus TIS installer CLI hooks)
 let cliArgs = CommandLine.arguments
+if let deployIdx = cliArgs.firstIndex(of: "--deploy-bundle") {
+    guard deployIdx + 2 < cliArgs.count else {
+        fputs("[KeyKey] Usage: KeyKey --deploy-bundle <staged_app> <target_app>\n", stderr)
+        exit(2)
+    }
+    do {
+        try KeyKeyBundleDeployer.deployBundleAtomically(
+            stagedPath: cliArgs[deployIdx + 1],
+            targetPath: cliArgs[deployIdx + 2]
+        )
+        exit(0)
+    } catch {
+        fputs("[KeyKey] Atomic bundle deploy failed: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
+}
 if cliArgs.contains("--register-input-source") {
     exit(registerAndEnableInputSource(shouldSelect: cliArgs.contains("--select")))
 }

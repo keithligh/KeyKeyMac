@@ -77,7 +77,8 @@ run_uninstall() {
     user_cache_dir="$(/usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
     case "$user_cache_dir" in
       /var/folders/*|/private/var/folders/*)
-        rm -f "$user_cache_dir"/com.apple.IntlDataCache.le* 2>/dev/null || true
+        rm -f "$user_cache_dir"/com.apple.IntlDataCache.le* \
+              "$user_cache_dir"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
         ;;
     esac
   fi

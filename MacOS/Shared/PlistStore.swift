@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Apple XML Plist Document (1:1 Schema with KeyKeyWin & EngineRust)
@@ -275,5 +276,62 @@ public enum KeyKeyPlistStore {
             userInfo: nil,
             deliverImmediately: true
         )
+    }
+}
+
+public enum KeyKeyBundleDeployer {
+    /// Atomically deploys a fully prepared `.app` bundle from a staging path to `targetPath`
+    /// using Darwin's single-transaction `renamex_np(..., RENAME_SWAP)` when `targetPath`
+    /// already exists. Because `~/Library/Input Methods/KeyKey.app` never ceases to exist even
+    /// momentarily, running apps watching via `HIToolbox!InputSourceFSEventCallback` cannot
+    /// observe `InputSourceCacheIndex == -1` and poison `sInputSourceList` with memoized
+    /// `IsSelectCapable = kCFBooleanFalse`.
+    public static func deployBundleAtomically(stagedPath: String, targetPath: String) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: stagedPath) else {
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(ENOENT),
+                userInfo: [NSLocalizedDescriptionKey: "Staged bundle does not exist."]
+            )
+        }
+
+        let stagedURL = URL(fileURLWithPath: stagedPath)
+        let targetURL = URL(fileURLWithPath: targetPath)
+        let parentURL = targetURL.deletingLastPathComponent()
+        try fm.createDirectory(at: parentURL, withIntermediateDirectories: true)
+
+        var targetStat = stat()
+        if Darwin.lstat(targetPath, &targetStat) == 0 {
+            if Darwin.renamex_np(stagedPath, targetPath, UInt32(RENAME_SWAP)) == 0 {
+                return
+            }
+            _ = try fm.replaceItemAt(targetURL, withItemAt: stagedURL)
+            return
+        }
+
+        if Darwin.rename(stagedPath, targetPath) == 0 {
+            return
+        }
+
+        let errCode = errno
+        if errCode == EXDEV {
+            let siblingURL = parentURL.appendingPathComponent(".KeyKey.deploy.\(getpid()).\(UUID().uuidString)")
+            do {
+                try fm.copyItem(at: stagedURL, to: siblingURL)
+                if Darwin.rename(siblingURL.path, targetPath) == 0 {
+                    try? fm.removeItem(at: stagedURL)
+                    return
+                }
+                let renameErr = errno
+                try? fm.removeItem(at: siblingURL)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErr))
+            } catch {
+                try? fm.removeItem(at: siblingURL)
+                throw error
+            }
+        }
+
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errCode))
     }
 }
