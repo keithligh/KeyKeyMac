@@ -132,8 +132,8 @@ public enum KeyKeyPlistStore {
         probes.append(execDir)
         probes.append(URL(fileURLWithPath: execDir).deletingLastPathComponent().path)
         probes.append(URL(fileURLWithPath: execDir).deletingLastPathComponent().deletingLastPathComponent().path)
-        probes.append("/Library/Input Methods/KeyKey.app/Contents/Resources")
         probes.append(NSHomeDirectory() + "/Library/Input Methods/KeyKey.app/Contents/Resources")
+        probes.append("/Library/Input Methods/KeyKey.app/Contents/Resources")
 
         for dir in probes {
             let klm = (dir as NSString).appendingPathComponent("Databases/KeyKeyLexicon.klm")

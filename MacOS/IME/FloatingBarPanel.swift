@@ -190,6 +190,7 @@ public final class KeyKeyFloatingBarController {
     public var panelStyleMask: NSWindow.StyleMask { panel?.styleMask ?? [] }
     public var panelHidesOnDeactivate: Bool { panel?.hidesOnDeactivate ?? true }
     public var panelCollectionBehavior: NSWindow.CollectionBehavior { panel?.collectionBehavior ?? [] }
+    public var panelLevel: NSWindow.Level { panel?.level ?? .normal }
 
     public init() {}
 
@@ -201,8 +202,8 @@ public final class KeyKeyFloatingBarController {
             backing: .buffered,
             defer: false
         )
-        p.level = .statusBar
         p.isFloatingPanel = true
+        p.level = .statusBar
         p.becomesKeyOnlyIfNeeded = true
         p.canHide = false
         p.isOpaque = false

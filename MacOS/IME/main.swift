@@ -56,10 +56,28 @@ private func unregisterInputSource() -> Int32 {
     return 0
 }
 
+private func selectRunningInputSource() -> Int32 {
+    DistributedNotificationCenter.default().postNotificationName(
+        KeyKeyTISInputSources.selectInputSourceNotificationName,
+        object: nil,
+        userInfo: nil,
+        deliverImmediately: true
+    )
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+    if !KeyKeyTISInputSources.isSelected() {
+        _ = KeyKeyTISInputSources.selectIfEnabled(preferredBundleURL: Bundle.main.bundleURL)
+    }
+    print("[KeyKey] Select-running completed (selectedNow=\(KeyKeyTISInputSources.isSelected()))")
+    return 0
+}
+
 // Entry point for KeyKey.app InputMethodKit server process (plus TIS installer CLI hooks)
 let cliArgs = CommandLine.arguments
 if cliArgs.contains("--register-input-source") {
     exit(registerAndEnableInputSource(shouldSelect: cliArgs.contains("--select")))
+}
+if cliArgs.contains("--select-running") {
+    exit(selectRunningInputSource())
 }
 if cliArgs.contains("--unregister-input-source") {
     exit(unregisterInputSource())

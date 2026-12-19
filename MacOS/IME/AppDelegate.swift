@@ -1,5 +1,7 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
+import Darwin
 import InputMethodKit
 
 // MARK: - Single Source of Truth for Carbon HIToolbox Input Source Discovery & Control
@@ -145,14 +147,133 @@ internal enum KeyKeyTISInputSources {
         return false
     }
 
+    private static let uiOrderPasteboardName = "AppleInputSourcesInUIOrderPasteboard" as CFString
+    private static let uiOrderFlavorType = "AppleInputSourcesInUIOrderFlavor" as CFString
+    private static let enabledPasteboardName = "AppleEnabledInputSourcesPasteboard" as CFString
+    static let selectInputSourceNotificationName = NSNotification.Name("com.keithli.KeyKey.SelectInputSource")
+
+    /// Reads `HIToolbox`'s session-wide `"AppleInputSourcesInUIOrderPasteboard"` to check
+    /// whether the single-source `WithoutModes` entry for `KeyKey` is present in the cached
+    /// selectable UI-order array read by `TextInputMenuAgent` and `TextInputSwitcher`.
+    static func isInUIOrderPasteboard(targetBundleID: String = bundleID) -> Bool {
+        var pb: Pasteboard?
+        guard PasteboardCreate(uiOrderPasteboardName, &pb) == noErr, let pb = pb else {
+            return false
+        }
+        _ = PasteboardSynchronize(pb)
+        var count: CFIndex = 0
+        guard PasteboardGetItemCount(pb, &count) == noErr, count >= 1 else {
+            return false
+        }
+        for idx in 1...count {
+            var itemID: PasteboardItemID?
+            guard PasteboardGetItemIdentifier(pb, idx, &itemID) == noErr, let itemID = itemID else {
+                continue
+            }
+            var dataRef: CFData?
+            guard PasteboardCopyItemFlavorData(pb, itemID, uiOrderFlavorType, &dataRef) == noErr,
+                  let data = dataRef as Data?,
+                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+                  let entries = plist as? [[String: Any]] else {
+                continue
+            }
+            if entries.contains(where: { entry in
+                (entry["Bundle ID"] as? String) == targetBundleID
+                    && (entry["Input Mode"] as? String) == nil
+            }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func clearPasteboard(named name: CFString) {
+        var pb: Pasteboard?
+        guard PasteboardCreate(name, &pb) == noErr, let pb = pb else {
+            return
+        }
+        _ = PasteboardSynchronize(pb)
+        _ = PasteboardClear(pb)
+        _ = PasteboardSynchronize(pb)
+    }
+
+    private static func rebuildUIOrderPasteboardInProcess() {
+        let path = "/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox"
+        guard let handle = dlopen(path, RTLD_LAZY) else { return }
+        if let invSym = dlsym(handle, "_InvalidateAllEnabledInputSourceState") {
+            typealias InvFn = @convention(c) () -> Void
+            let invFn = unsafeBitCast(invSym, to: InvFn.self)
+            invFn()
+        }
+        if let copySym = dlsym(handle, "_TSMCopySelectableInputSourcesInUIOrder") {
+            typealias CopyFn = @convention(c) () -> Unmanaged<CFArray>?
+            let copyFn = unsafeBitCast(copySym, to: CopyFn.self)
+            _ = copyFn()?.takeRetainedValue()
+        }
+    }
+
+    /// Heals stale session-wide `HIToolbox` `"AppleInputSourcesInUIOrderPasteboard"` entries
+    /// (for example after reinstalling or upgrading `KeyKey.app` while `com.apple.inputsources`
+    /// already lists `KeyKey`). Populates the pasteboard in-process right after `PasteboardClear`
+    /// and BEFORE broadcasting distributed invalidation notifications so running menu/switcher
+    /// agents read the populated `[..., KeyKey]` array instead of racing an empty pasteboard.
+    /// Loop-safe: once `KeyKey` is present in the UI-order pasteboard, subsequent calls return
+    /// `false` immediately.
+    @discardableResult
+    static func synchronizeSessionUIOrderPasteboard(forceInstalledNotify: Bool) -> Bool {
+        let enabledInPrefs = isInEnabledInputSourcePrefs()
+        let missingFromUIOrder = enabledInPrefs && !isInUIOrderPasteboard()
+        if !forceInstalledNotify && !missingFromUIOrder {
+            return false
+        }
+
+        if missingFromUIOrder {
+            clearPasteboard(named: enabledPasteboardName)
+            clearPasteboard(named: uiOrderPasteboardName)
+            rebuildUIOrderPasteboardInProcess()
+        }
+
+        let dnc = DistributedNotificationCenter.default()
+        if forceInstalledNotify {
+            dnc.postNotificationName(
+                NSNotification.Name("AppleInstalledInputSourcesChangedNotification"),
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+        }
+        if missingFromUIOrder {
+            dnc.postNotificationName(
+                NSNotification.Name("AppleEnabledInputSourcesChangedNotification"),
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            dnc.postNotificationName(
+                NSNotification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            return isInUIOrderPasteboard()
+        }
+        return false
+    }
+
     @discardableResult
     static func selectIfEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
+        _ = synchronizeSessionUIOrderPasteboard(forceInstalledNotify: false)
         guard isEnabled(preferredBundleURL: preferredBundleURL),
               let primary = primarySource(preferredBundleURL: preferredBundleURL),
               bool(primary, kTISPropertyInputSourceIsSelectCapable) else {
             return false
         }
-        return TISSelectInputSource(primary) == noErr
+        let ok = (TISSelectInputSource(primary) == noErr)
+        if ok {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.10))
+        }
+        return ok
     }
 
     /// Registers the single-source `WithoutModes` bundle and requests enablement via
@@ -164,13 +285,14 @@ internal enum KeyKeyTISInputSources {
         preferredBundleURL: URL = Bundle.main.bundleURL
     ) -> (regStatus: OSStatus, summary: String) {
         let regStatus = TISRegisterInputSource(preferredBundleURL as CFURL)
+        let healedUIOrder = synchronizeSessionUIOrderPasteboard(forceInstalledNotify: true)
         let activeInMenu = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
             .contains {
                 bool($0, kTISPropertyInputSourceIsSelectCapable)
                     && bool($0, kTISPropertyInputSourceIsEnabled)
             }
         if isSelected() || (isInEnabledInputSourcePrefs() && activeInMenu) {
-            return (regStatus, "already_enabled")
+            return (regStatus, healedUIOrder ? "already_enabled_rebuilt_uiorder" : "already_enabled")
         }
 
         guard let primary = primarySource(preferredBundleURL: preferredBundleURL),
@@ -208,6 +330,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
         // Symbol Picker) without appearing in the Dock or claiming the main menu bar.
         NSApp.setActivationPolicy(.accessory)
         _ = TISRegisterInputSource(Bundle.main.bundleURL as CFURL)
+        _ = KeyKeyTISInputSources.synchronizeSessionUIOrderPasteboard(forceInstalledNotify: false)
 
         let dataDir = KeyKeyPlistStore.resolveDataDir()
         let userDir = KeyKeyPlistStore.resolveUserConfigDir()
@@ -222,6 +345,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
         self.idleSession = idle
         restoreIdleFloatingBarCallbacks()
 
+        let selectOnLaunch = CommandLine.arguments.contains("--select-on-launch")
         let connName = (Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String)
             ?? "KeyKey_1_Connection"
         let bundleId = Bundle.main.bundleIdentifier ?? "com.keithli.inputmethod.KeyKey"
@@ -246,6 +370,12 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
             name: NSNotification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
             object: nil
         )
+        dnc.addObserver(
+            self,
+            selector: #selector(handleSelectInputSourceRequest(_:)),
+            name: KeyKeyTISInputSources.selectInputSourceNotificationName,
+            object: nil
+        )
         wasKeyKeyEnabled = isKeyKeyEnabledInputSource()
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
@@ -255,12 +385,18 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
             self?.toolTipAndToast.dismissToolTip()
         }
 
+        if selectOnLaunch {
+            _ = selectKeyKeyInputSourceIfEnabled()
+        }
         if isKeyKeySelectedInputSource() {
             refreshFloatingBar()
         }
-        // Re-check once after launch settles in case TISSelectInputSource was just invoked by installer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        // Re-check once after launch settles in case IMKServer or TISSelectInputSource just finished binding
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { [weak self] in
             guard let self = self else { return }
+            if selectOnLaunch && !self.isKeyKeySelectedInputSource() {
+                _ = self.selectKeyKeyInputSourceIfEnabled()
+            }
             if self.isKeyKeySelectedInputSource() {
                 self.refreshFloatingBar()
             }
@@ -485,8 +621,27 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
         launchPreferencesApp(tab: "update")
     }
 
-    @objc private func handleSelectedInputSourceChanged(_ note: Notification) {
+    @objc private func handleSelectInputSourceRequest(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            _ = self.selectKeyKeyInputSourceIfEnabled()
+            if self.isKeyKeySelectedInputSource() {
+                self.refreshFloatingBar()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+                guard let self = self else { return }
+                if !self.isKeyKeySelectedInputSource() {
+                    _ = self.selectKeyKeyInputSourceIfEnabled()
+                }
+                if self.isKeyKeySelectedInputSource() {
+                    self.refreshFloatingBar()
+                }
+            }
+        }
+    }
+
+    @objc private func handleSelectedInputSourceChanged(_ note: Notification) {
+        let syncVisibility: () -> Void = { [weak self] in
             guard let self = self else { return }
             if self.isKeyKeySelectedInputSource() {
                 self.refreshFloatingBar()
@@ -494,6 +649,8 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
                 self.hideAllPanels()
             }
         }
+        DispatchQueue.main.async(execute: syncVisibility)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: syncVisibility)
     }
 
     @objc private func handleEnabledInputSourcesChanged(_ note: Notification) {

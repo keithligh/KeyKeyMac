@@ -70,7 +70,7 @@
 
 | 安裝檔案 | 說明 |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.16.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
+| **[`KeyKeyMac-1.0.16.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
 | [`KeyKeyMac-1.0.16-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.16.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
 | [所有版本（`v1.0.16`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/SHA256SUMS.txt)（SHA-256 校驗值） |
 
@@ -83,7 +83,7 @@
    >   ```bash
    >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.16*
    >   ```
-2. **依安裝精靈完成安裝：** 會將 `KeyKey.app` 安裝至 `/Library/Input Methods/KeyKey.app` 並自動註冊 **KeyKey** 輸入來源。
+2. **依安裝精靈完成安裝：** 會將 `KeyKey.app` 安裝至 `~/Library/Input Methods/KeyKey.app`（並自動清理舊版 `/Library/Input Methods/KeyKey.app`）且自動註冊 **KeyKey** 輸入來源。
 3. **切換至 KeyKey：** 按 **`⌃Space`**（`Control + Space`）或地球儀鍵（`🌐`）。若選單列未即時顯示 **KeyKey**，請前往「**系統設定 → 鍵盤 → 文字輸入 → 輸入來源 → 編輯… → `+` → 繁體中文 → KeyKey**」手動勾選，或登出再登入一次。
 
 ### 更新與乾淨解除安裝

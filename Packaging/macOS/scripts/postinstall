@@ -1,19 +1,17 @@
 #!/bin/bash
 set -u
 
-APP_PATH="/Library/Input Methods/KeyKey.app"
+STAGING_DIR="/Library/Application Support/KeyKeyMac"
+STAGING_TGZ="$STAGING_DIR/KeyKey.app.tgz"
+LEGACY_SYS_APP="/Library/Input Methods/KeyKey.app"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-if [ -d "$APP_PATH" ]; then
-    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-        chown -R root:wheel "$APP_PATH" >/dev/null 2>&1 || true
-    fi
-    chmod -R a+rX "$APP_PATH" >/dev/null 2>&1 || true
-    xattr -dr com.apple.quarantine "$APP_PATH" >/dev/null 2>&1 || true
-fi
+# Terminate any stale KeyKey processes before deploying the updated user-domain bundle.
+killall KeyKeyPreferences >/dev/null 2>&1 || true
+killall KeyKey >/dev/null 2>&1 || true
 
-# Reconcile any stale per-user shadow bundle without disabling com.keithli.inputmethod.KeyKey,
-# then re-index LaunchServices and register/select/start /Library/Input Methods/KeyKey.app.
+# Resolve the active console user (kUserDomain ~/Library/Input Methods is required on macOS 27
+# so CarbonCore IntlFileCache scans KeyKey.app into per-user and per-container IntlDataCache.le.kbdx).
 CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
 if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ "$CONSOLE_USER" != "_mbsetupuser" ]; then
     CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
@@ -22,56 +20,72 @@ if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" 
         CONSOLE_HOME="/Users/$CONSOLE_USER"
     fi
 
-    USER_IM_DIR="$CONSOLE_HOME/Library/Input Methods"
-    USER_APP="$USER_IM_DIR/KeyKey.app"
-    SYS_IM_REAL="$(cd -P "/Library/Input Methods" 2>/dev/null && pwd -P || echo "/Library/Input Methods")"
-    USER_IM_REAL="$(cd -P "$USER_IM_DIR" 2>/dev/null && pwd -P || true)"
-    if [ -n "$CONSOLE_HOME" ] && [ "$CONSOLE_HOME" != "/" ] && [ -n "$USER_IM_REAL" ] && [ "$USER_IM_REAL" != "$SYS_IM_REAL" ] && [ -d "$USER_APP" ] && [ ! "$USER_APP" -ef "$APP_PATH" ]; then
-        if [ -x "$LSREGISTER" ]; then
-            "$LSREGISTER" -u "$USER_APP" || true
-            if [ -n "$CONSOLE_UID" ]; then
-                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                    "$LSREGISTER" -u "$USER_APP" || true
+    if [ -n "$CONSOLE_HOME" ] && [ "$CONSOLE_HOME" != "/" ] && [ -d "$CONSOLE_HOME" ]; then
+        USER_IM_DIR="$CONSOLE_HOME/Library/Input Methods"
+        USER_APP="$USER_IM_DIR/KeyKey.app"
+        mkdir -p "$USER_IM_DIR"
+        chown "$CONSOLE_USER:staff" "$USER_IM_DIR" >/dev/null 2>&1 || true
+
+        if [ -f "$STAGING_TGZ" ]; then
+            rm -rf "$USER_APP"
+            if /usr/bin/tar -xzf "$STAGING_TGZ" -C "$USER_IM_DIR"; then
+                chown -R "$CONSOLE_USER:staff" "$USER_APP" >/dev/null 2>&1 || true
+                chmod -R u+rwX,go+rX "$USER_APP" >/dev/null 2>&1 || true
+                xattr -dr com.apple.quarantine "$USER_APP" >/dev/null 2>&1 || true
+                rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
             fi
         fi
-        rm -rf "$USER_APP" || true
-    fi
 
-    if [ -x "$LSREGISTER" ]; then
-        "$LSREGISTER" -f -R -trusted "$APP_PATH" || true
+        # Unregister and remove any legacy /Library/Input Methods/KeyKey.app so zero shadow bundle remains.
+        SYS_IM_REAL="$(cd -P "/Library/Input Methods" 2>/dev/null && pwd -P || echo "/Library/Input Methods")"
+        USER_IM_REAL="$(cd -P "$USER_IM_DIR" 2>/dev/null && pwd -P || true)"
+        if [ -d "$LEGACY_SYS_APP" ] && [ "$USER_IM_REAL" != "$SYS_IM_REAL" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
+            if [ -x "$LSREGISTER" ]; then
+                "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+                if [ -n "$CONSOLE_UID" ]; then
+                    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                        "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+                fi
+            fi
+            rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+        elif [ -x "$LSREGISTER" ]; then
+            "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+            if [ -n "$CONSOLE_UID" ]; then
+                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                    "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+            fi
+        fi
+
+        # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
+        # sandboxed system extensions regenerate fresh bundle metadata from ~/Library/Input Methods/KeyKey.app
+        # without terminating any system UI processes.
         if [ -n "$CONSOLE_UID" ]; then
-            launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-                "$LSREGISTER" -f -R -trusted "$APP_PATH" || true
+            USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+            case "$USER_CACHE_DIR" in
+                /var/folders/*|/private/var/folders/*)
+                    rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
+                          "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
+                    ;;
+            esac
+        fi
+
+        if [ -d "$USER_APP" ]; then
+            if [ -x "$LSREGISTER" ] && [ -n "$CONSOLE_UID" ]; then
+                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                    "$LSREGISTER" -f -R -trusted "$USER_APP" >/dev/null 2>&1 || true
+            fi
+
+            if [ -n "$CONSOLE_UID" ] && [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then
+                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                    "$USER_APP/Contents/MacOS/KeyKey" --register-input-source || true
+                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                    /usr/bin/open -g "$USER_APP" --args --select-on-launch || true
+                sleep 0.5
+                launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+                    "$USER_APP/Contents/MacOS/KeyKey" --select-running || true
+            fi
         fi
     fi
-
-    # Terminate any stale KeyKey process so macOS launches the updated system bundle
-    killall KeyKey >/dev/null 2>&1 || true
-
-    # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
-    # sandboxed extensions (e.g. System Settings keyboard pane) regenerate fresh bundle metadata
-    # from /Library/Input Methods/KeyKey.app without terminating system UI extensions.
-    if [ -n "$CONSOLE_UID" ]; then
-        USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
-        case "$USER_CACHE_DIR" in
-            /var/folders/*|/private/var/folders/*)
-                rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
-                      "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
-                ;;
-        esac
-    fi
-
-    if [ -n "$CONSOLE_UID" ] && [ -x "$APP_PATH/Contents/MacOS/KeyKey" ]; then
-        launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-            "$APP_PATH/Contents/MacOS/KeyKey" --register-input-source --select || true
-        launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
-            /usr/bin/open -g "$APP_PATH" || true
-    fi
-else
-    if [ -x "$LSREGISTER" ]; then
-        "$LSREGISTER" -f -R -trusted "$APP_PATH" || true
-    fi
-    killall KeyKey >/dev/null 2>&1 || true
 fi
 
 exit 0

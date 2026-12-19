@@ -37,10 +37,10 @@ run_uninstall() {
 
   # 1. Disable input source in macOS Carbon Text Input Sources (live mode only)
   if [[ "$test_mode" -eq 0 ]]; then
-    if [[ -x "$sys_app/Contents/MacOS/KeyKey" ]]; then
-      "$sys_app/Contents/MacOS/KeyKey" --unregister-input-source || true
-    elif [[ -x "$user_app/Contents/MacOS/KeyKey" ]]; then
+    if [[ -x "$user_app/Contents/MacOS/KeyKey" ]]; then
       "$user_app/Contents/MacOS/KeyKey" --unregister-input-source || true
+    elif [[ -x "$sys_app/Contents/MacOS/KeyKey" ]]; then
+      "$sys_app/Contents/MacOS/KeyKey" --unregister-input-source || true
     fi
 
     # 2. Stop running KeyKey processes
@@ -54,18 +54,32 @@ run_uninstall() {
     rm -rf "$user_app"
   fi
 
-  # 4. Remove system-wide installation and package receipt if present
+  # 4. Remove legacy system-wide installation, staging dir, and package receipt if present
   if [[ "$test_mode" -eq 1 ]]; then
     if [[ -d "$sys_app" ]]; then
       echo "Removing $sys_app..."
       rm -rf "$sys_app"
     fi
-  elif [[ -d "$sys_app" ]] || pkgutil --pkg-info com.keithli.inputmethod.KeyKey.pkg >/dev/null 2>&1; then
-    echo "Administrator privileges are required to remove $sys_app and clear installer receipt."
+  elif [[ -d "$sys_app" ]] || [[ -d "/Library/Application Support/KeyKeyMac" ]] || pkgutil --pkg-info com.keithli.inputmethod.KeyKey.pkg >/dev/null 2>&1; then
+    echo "Administrator privileges are required to remove legacy system files and clear installer receipt."
     if [[ -d "$sys_app" ]]; then
       sudo rm -rf "$sys_app"
     fi
+    if [[ -d "/Library/Application Support/KeyKeyMac" ]]; then
+      sudo rm -rf "/Library/Application Support/KeyKeyMac"
+    fi
     sudo pkgutil --forget com.keithli.inputmethod.KeyKey.pkg >/dev/null 2>&1 || true
+  fi
+
+  # Flush user-writable Carbon IntlDataCache so removed KeyKey.app does not linger in cache
+  if [[ "$test_mode" -eq 0 ]]; then
+    local user_cache_dir
+    user_cache_dir="$(/usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+    case "$user_cache_dir" in
+      /var/folders/*|/private/var/folders/*)
+        rm -f "$user_cache_dir"/com.apple.IntlDataCache.le* 2>/dev/null || true
+        ;;
+    esac
   fi
 
   # 5. Preserve ~/Library/Application Support/KeyKey by default (user phrases, .cin tables, preferences)

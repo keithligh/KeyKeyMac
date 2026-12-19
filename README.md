@@ -70,7 +70,7 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 
 | Package | Description |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.16.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16.pkg)** | **Recommended:** Native macOS Installer package (installs to `/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
+| **[`KeyKeyMac-1.0.16.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
 | [`KeyKeyMac-1.0.16-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.16.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
 | [All Releases (`v1.0.16`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/SHA256SUMS.txt) (SHA-256 verification digests) |
 
@@ -83,13 +83,13 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
    >   ```bash
    >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.16*
    >   ```
-2. **Complete the Installer Wizard:** Installs `KeyKey.app` into `/Library/Input Methods/KeyKey.app` and automatically registers **KeyKey** in your macOS Input Sources.
+2. **Complete the Installer Wizard:** Installs `KeyKey.app` into `~/Library/Input Methods/KeyKey.app` (cleaning any legacy `/Library/Input Methods/KeyKey.app`) and automatically registers **KeyKey** in your macOS Input Sources.
 3. **Switch to KeyKey:** Press **`⌃Space`** (`Control + Space`) or the **Globe (`🌐`)** key. If **KeyKey** does not appear immediately in the menu bar, add it once under **System Settings → Keyboard → Text Input → Input Sources → Edit… → `+` → Chinese, Traditional → KeyKey**, or log out and back in once.
 
 ### How to Update & Clean Uninstall
 
 - **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
-- **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `/Library/Input Methods/KeyKey.app` and `~/Library/Input Methods/KeyKey.app`, forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
+- **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `~/Library/Input Methods/KeyKey.app` (and any legacy `/Library/Input Methods/KeyKey.app`), forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
 
 ---
 

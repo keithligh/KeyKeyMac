@@ -390,7 +390,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1019", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1019 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1020", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1020 for LaunchServices cache invalidation")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
                 expect((plistObj["NSPrincipalClass"] as? String) == "NSApplication", "S12: KeyKey.app Info.plist declares NSPrincipalClass = NSApplication")
@@ -405,6 +405,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                        "S12: KeyKey.app Info.plist declares tsInputMethodIconFileKey = KeyKeyMenuTemplate.tiff")
                 expect((plistObj["CFBundleIdentifier"] as? String) == "com.keithli.inputmethod.KeyKey", "S12: KeyKey.app Info.plist bundle ID matches")
                 expect(!plistContainsForbiddenBrand(plistObj), "S12: KeyKey.app Info.plist contains zero unauthorized Yahoo/奇摩 branding")
+
+                // Verify bundled 8-byte Contents/PkgInfo ("APPLKEYK")
+                let pkgInfoURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/PkgInfo")
+                let pkgInfoText = (try? String(contentsOf: pkgInfoURL, encoding: .ascii)) ?? ""
+                expect(pkgInfoText == "APPLKEYK", "S12: Bundled Contents/PkgInfo equals 8-byte 'APPLKEYK'")
 
                 // Verify bundled HiDPI KeyKeyMenuTemplate.tiff resource
                 let bundledTiffURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Resources/KeyKeyMenuTemplate.tiff")
@@ -476,6 +481,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             && !fbCtrl.panelHidesOnDeactivate
             && fbCtrl.panelCollectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]),
                "S12: FloatingBarController NSPanel enforces .borderless/.nonactivatingPanel, hidesOnDeactivate=false, and all-Spaces/stationary/ignoresCycle flags")
+        expect(fbCtrl.panelLevel == .statusBar,
+               "S12: FloatingBarController NSPanel preserves .statusBar level (\(fbCtrl.panelLevel.rawValue) == \(NSWindow.Level.statusBar.rawValue)) after isFloatingPanel=true")
 
         fbApp.floatingBarMiniMode = true
         fbCtrl.update(state: KeyKeyFloatingBarState(
@@ -524,8 +531,45 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    "S12: postinstall never kills KeyboardSettings, TextInputMenuAgent, or TextInputSwitcher (avoids ExtensionKit crash sheet)")
             expect(postinstallScript.contains("DARWIN_USER_CACHE_DIR") && postinstallScript.contains("com.apple.IntlDataCache.le"),
                    "S12: postinstall flushes stale per-container Carbon IntlDataCache.le* caches under DARWIN_USER_CACHE_DIR")
+            expect(postinstallScript.contains("CONSOLE_HOME/Library/Input Methods")
+                   && postinstallScript.contains("KeyKey.app.tgz")
+                   && postinstallScript.contains("LEGACY_SYS_APP=\"/Library/Input Methods/KeyKey.app\""),
+                   "S12: postinstall deploys KeyKey.app.tgz into $CONSOLE_HOME/Library/Input Methods (kUserDomain) and cleans legacy /Library/Input Methods/KeyKey.app")
+            expect(postinstallScript.contains("--register-input-source")
+                   && !postinstallScript.contains("--register-input-source --select")
+                   && postinstallScript.contains("--select-on-launch")
+                   && postinstallScript.contains("--select-running"),
+                   "S12: postinstall separates --register-input-source from post-IMKServer --select-on-launch and --select-running")
         } else {
             expect(false, "S12: Packaging/macOS/scripts/postinstall readable at \(postinstallURL.path)")
+        }
+
+        // Verify AppDelegate heals stale HIToolbox AppleInputSourcesInUIOrderPasteboard in-process before broadcasting
+        let appDelegateURL = repoRoot.appendingPathComponent("MacOS/IME/AppDelegate.swift")
+        if let appDelegateSrc = try? String(contentsOf: appDelegateURL, encoding: .utf8) {
+            expect(appDelegateSrc.contains("AppleInputSourcesInUIOrderPasteboard")
+                   && appDelegateSrc.contains("AppleInputSourcesInUIOrderFlavor")
+                   && appDelegateSrc.contains("rebuildUIOrderPasteboardInProcess")
+                   && appDelegateSrc.contains("AppleInstalledInputSourcesChangedNotification")
+                   && appDelegateSrc.contains("AppleEnabledInputSourcesChangedNotification"),
+                   "S12: AppDelegate populates HIToolbox AppleInputSourcesInUIOrderPasteboard in-process and broadcasts invalidation notifications")
+            expect(appDelegateSrc.contains("--select-on-launch")
+                   && appDelegateSrc.contains("selectInputSourceNotificationName")
+                   && appDelegateSrc.contains("handleSelectInputSourceRequest"),
+                   "S12: AppDelegate supports post-IMKServer --select-on-launch and distributed SelectInputSource requests")
+        } else {
+            expect(false, "S12: MacOS/IME/AppDelegate.swift readable at \(appDelegateURL.path)")
+        }
+
+        let buildScriptURL = repoRoot.appendingPathComponent("Tools/build-macos.sh")
+        if let buildScriptSrc = try? String(contentsOf: buildScriptURL, encoding: .utf8) {
+            expect(buildScriptSrc.contains("\"$USER_CACHE_DIR\"/*/com.apple.IntlDataCache.le*")
+                   && !buildScriptSrc.contains("--register-input-source --select")
+                   && buildScriptSrc.contains("--select-on-launch")
+                   && buildScriptSrc.contains("--select-running"),
+                   "S12: build-macos.sh --install-user flushes per-container IntlDataCache.le* caches and uses post-IMKServer --select-on-launch/--select-running")
+        } else {
+            expect(false, "S12: Tools/build-macos.sh readable at \(buildScriptURL.path)")
         }
     }
 

@@ -167,6 +167,9 @@ cp "$BUILD_DIR/KeyKey.icns" "$PREFS_BUNDLE/Contents/Resources/KeyKey.icns"
 cp "$ROOT_DIR/LICENSE.txt" "$PREFS_BUNDLE/Contents/Resources/LICENSE.txt"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$PREFS_BUNDLE/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
+printf 'APPLKEYK' > "$APP_BUNDLE/Contents/PkgInfo"
+printf 'APPLKEYK' > "$PREFS_BUNDLE/Contents/PkgInfo"
+
 plutil -lint "$APP_BUNDLE/Contents/Info.plist"
 plutil -lint "$PREFS_BUNDLE/Contents/Info.plist"
 
@@ -209,16 +212,27 @@ swiftc -O -sdk "$SDK_PATH" \
 
 if [[ "$INSTALL_USER" -eq 1 ]]; then
   echo "=== Installing KeyKey.app to ~/Library/Input Methods/KeyKey.app ==="
+  killall KeyKeyPreferences 2>/dev/null || true
+  killall KeyKey 2>/dev/null || true
   mkdir -p "$HOME/Library/Input Methods"
   rm -rf "$HOME/Library/Input Methods/KeyKey.app"
   cp -R "$APP_BUNDLE" "$HOME/Library/Input Methods/KeyKey.app"
-  killall KeyKey 2>/dev/null || true
+  USER_CACHE_DIR="$(/usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+  case "$USER_CACHE_DIR" in
+    /var/folders/*|/private/var/folders/*)
+      rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
+            "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
+      ;;
+  esac
   LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
   if [[ -x "$LSREGISTER" ]]; then
+    "$LSREGISTER" -u "/Library/Input Methods/KeyKey.app" >/dev/null 2>&1 || true
     "$LSREGISTER" -f -R -trusted "$HOME/Library/Input Methods/KeyKey.app" || true
   fi
-  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --register-input-source --select || true
-  /usr/bin/open -g "$HOME/Library/Input Methods/KeyKey.app" || true
+  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --register-input-source || true
+  /usr/bin/open -g "$HOME/Library/Input Methods/KeyKey.app" --args --select-on-launch || true
+  sleep 0.5
+  "$HOME/Library/Input Methods/KeyKey.app/Contents/MacOS/KeyKey" --select-running || true
   echo "Installed, registered, and launched $HOME/Library/Input Methods/KeyKey.app"
 fi
 
@@ -239,16 +253,15 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   PKG_SCRIPTS="$BUILD_DIR/pkg-scripts"
   rm -rf "$PKG_ROOT" "$PKG_SCRIPTS" "$PKG_COMP" "$PKG_UNSIGNED" "$PKG_OUT"
   mkdir -p "$PKG_ROOT" "$PKG_SCRIPTS"
-  cp -R -X "$APP_BUNDLE" "$PKG_ROOT/KeyKey.app"
+  (cd "$STAGE_DIR" && COPYFILE_DISABLE=1 tar -czf "$PKG_ROOT/KeyKey.app.tgz" KeyKey.app)
   cp -X "$ROOT_DIR/Packaging/macOS/scripts/preinstall" "$PKG_SCRIPTS/preinstall"
   cp -X "$ROOT_DIR/Packaging/macOS/scripts/postinstall" "$PKG_SCRIPTS/postinstall"
   chmod 755 "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall"
 
   pkgbuild \
     --root "$PKG_ROOT" \
-    --component-plist "$ROOT_DIR/Packaging/macOS/component.plist" \
     --scripts "$PKG_SCRIPTS" \
-    --install-location "/Library/Input Methods" \
+    --install-location "/Library/Application Support/KeyKeyMac" \
     --identifier "com.keithli.inputmethod.KeyKey.pkg" \
     --version "$VERSION" \
     "$PKG_COMP"
@@ -313,11 +326,12 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   cat "$DIST_DIR/SHA256SUMS.txt"
 fi
 
-if [[ "$INSTALL_USER" -eq 0 ]]; then
-  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-  if [[ -x "$LSREGISTER" ]]; then
-    "$LSREGISTER" -u "$PREFS_BUNDLE" >/dev/null 2>&1 || true
-    "$LSREGISTER" -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -u "$PREFS_BUNDLE" >/dev/null 2>&1 || true
+  "$LSREGISTER" -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+  if [[ "$INSTALL_USER" -eq 1 ]] && [[ -d "$HOME/Library/Input Methods/KeyKey.app" ]]; then
+    "$LSREGISTER" -f -R -trusted "$HOME/Library/Input Methods/KeyKey.app" >/dev/null 2>&1 || true
   fi
 fi
 
