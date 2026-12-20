@@ -630,6 +630,17 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         } else {
             expect(false, "S12: Packaging/macOS/Uninstall KeyKeyMac.command readable at \(uninstallScriptURL.path)")
         }
+
+        let syncScriptURL = repoRoot.appendingPathComponent("Tools/sync-from-keykeywin.sh")
+        if let syncScriptSrc = try? String(contentsOf: syncScriptURL, encoding: .utf8) {
+            expect(syncScriptSrc.contains("https://github.com/keithligh/KeyKeyWin.git")
+                   && syncScriptSrc.contains("docs/CROSS_PLATFORM_SYNC.md")
+                   && syncScriptSrc.contains("macos_ffi.rs")
+                   && syncScriptSrc.contains("include/keykey_engine_ffi.h"),
+                   "S12: Tools/sync-from-keykeywin.sh pulls upstream KeyKeyWin, reads CROSS_PLATFORM_SYNC.md, preserves macos_ffi.rs, and audits FFI header parity")
+        } else {
+            expect(false, "S12: Tools/sync-from-keykeywin.sh readable at \(syncScriptURL.path)")
+        }
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")
