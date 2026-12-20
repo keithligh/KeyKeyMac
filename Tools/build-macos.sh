@@ -112,6 +112,11 @@ rm -rf "$ICONSET_DIR"
 "$BUILD_DIR/IconGen" "$ICONSET_DIR" "$BUILD_DIR/KeyKeyMenuTemplate.pdf" "$ROOT_DIR/docs/assets/keykey-logo.png"
 iconutil -c icns "$ICONSET_DIR" -o "$BUILD_DIR/KeyKey.icns"
 
+swiftc -O -sdk "$SDK_PATH" \
+  "$ROOT_DIR/Tools/LicenseGen.swift" \
+  -framework Foundation -framework AppKit \
+  -o "$BUILD_DIR/LicenseGen"
+
 echo "=== [4/7] Compiling Universal KeyKey (IME) & KeyKeyPreferences (arm64 + x86_64) ==="
 for ARCH in arm64 x86_64; do
   swiftc -O -target "${ARCH}-apple-macos${MIN_MACOS}" -sdk "$SDK_PATH" \
@@ -272,10 +277,8 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   rm -rf "$PKG_RES"
   mkdir -p "$PKG_RES"
   cp -R "$ROOT_DIR/Packaging/macOS/Resources/." "$PKG_RES/"
-  # Combine MIT License + Third-Party Notices for the Installer License screen
-  cat "$ROOT_DIR/LICENSE.txt" > "$PKG_RES/LICENSE_AND_NOTICES.txt"
-  printf "\n\n================================================================================\n\n" >> "$PKG_RES/LICENSE_AND_NOTICES.txt"
-  cat "$ROOT_DIR/THIRD_PARTY_NOTICES.md" >> "$PKG_RES/LICENSE_AND_NOTICES.txt"
+  # Generate richly formatted, Light/Dark-Mode-adaptive RTF License documents for Installer.app
+  "$BUILD_DIR/LicenseGen" "$ROOT_DIR/LICENSE.txt" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$PKG_RES"
 
   productbuild \
     --distribution "$ROOT_DIR/Packaging/macOS/Distribution.xml" \

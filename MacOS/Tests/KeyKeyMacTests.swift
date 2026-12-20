@@ -513,7 +513,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1022", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1022 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1023", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1023 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -801,6 +801,80 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                && prefsExtraSrc.contains("KeyKeyLocalization.appearancePreviewCandidates")
                && !prefsExtraSrc.contains("粵簡:"),
                "S12: PreferencesTabsExtra renders phraseScopeNote, HK Cantonese appearancePreviewCandidates, and drops retired 粵簡: edit placeholder")
+
+        // Installer License screen RTF contract: Distribution.xml + LicenseGen adaptive RTF verification
+        let distXmlSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("Packaging/macOS/Distribution.xml"), encoding: .utf8)) ?? ""
+        expect(distXmlSrc.contains("<license file=\"License.rtf\" mime-type=\"text/rtf\" uti=\"public.rtf\"/>")
+               && !distXmlSrc.contains("LICENSE_AND_NOTICES.txt")
+               && !distXmlSrc.contains("mime-type=\"text/plain\""),
+               "S12: Distribution.xml uses rich adaptive License.rtf (text/rtf, public.rtf) instead of raw text/plain LICENSE_AND_NOTICES.txt")
+
+        let licenseGenBin = repoRoot.appendingPathComponent("build/LicenseGen").path
+        if fm.isExecutableFile(atPath: licenseGenBin) {
+            let pkgResTestDir = URL(fileURLWithPath: tempUser).appendingPathComponent("pkg-res-license-test", isDirectory: true).path
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: licenseGenBin)
+            proc.arguments = [
+                repoRoot.appendingPathComponent("LICENSE.txt").path,
+                repoRoot.appendingPathComponent("THIRD_PARTY_NOTICES.md").path,
+                pkgResTestDir
+            ]
+            do {
+                try proc.run()
+                proc.waitUntilExit()
+            } catch {}
+            expect(proc.terminationStatus == 0, "S12: Tools/LicenseGen executes cleanly and self-validates RTF output")
+
+            let expectedRtfRelPaths = [
+                "License.rtf",
+                "en.lproj/License.rtf",
+                "zh-Hant.lproj/License.rtf",
+                "zh-Hans.lproj/License.rtf"
+            ]
+            var allRtfValid = true
+            var allRtfAdaptiveColor = true
+            var zhHantHasLocalizedHeader = false
+            for rel in expectedRtfRelPaths {
+                let url = URL(fileURLWithPath: pkgResTestDir).appendingPathComponent(rel)
+                guard let data = try? Data(contentsOf: url),
+                      let attr = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) else {
+                    allRtfValid = false
+                    continue
+                }
+                let s = attr.string
+                let clean = attr.length >= 4000
+                    && s.contains("Permission is hereby granted, free of charge, to any person obtaining a copy of this software")
+                    && s.contains("1. OpenVanilla")
+                    && s.contains("8b. NewYale")
+                    && s.contains("9. Explicitly Excluded")
+                    && !s.contains("## ")
+                    && !s.contains("**")
+                    && !s.contains("```")
+                    && !s.contains("`")
+                    && !s.contains("\r")
+                    && !s.contains("========")
+                if !clean { allRtfValid = false }
+                attr.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: attr.length), options: []) { val, _, stop in
+                    guard let color = val as? NSColor,
+                          color.type == .catalog,
+                          color.catalogNameComponent == "System",
+                          color.colorNameComponent == "textColor" else {
+                        allRtfAdaptiveColor = false
+                        stop.pointee = true
+                        return
+                    }
+                }
+                if rel == "zh-Hant.lproj/License.rtf" && s.contains("軟體授權協議") {
+                    zhHantHasLocalizedHeader = true
+                }
+            }
+            expect(allRtfValid && zhHantHasLocalizedHeader,
+                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 9 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
+            expect(allRtfAdaptiveColor,
+                   "S12: All 4 License.rtf files encode dynamic System textColor (\\expandedcolortbl \\cname textColor;) so Installer.app NSTextView adapts cleanly to Light Mode, Dark Mode, and Print")
+        } else {
+            expect(false, "S12: build/LicenseGen binary exists at \(licenseGenBin)")
+        }
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")

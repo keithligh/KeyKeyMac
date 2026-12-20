@@ -9,7 +9,7 @@
         </allowed-os-versions>
     </volume-check>
     <welcome file="Welcome.html" mime-type="text/html"/>
-    <license file="LICENSE_AND_NOTICES.txt" mime-type="text/plain"/>
+    <license file="License.rtf" mime-type="text/rtf" uti="public.rtf"/>
     <conclusion file="Conclusion.html" mime-type="text/html"/>
     <choices-outline>
         <line choice="com.keithli.inputmethod.KeyKey.choice"/>
