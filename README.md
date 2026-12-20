@@ -7,8 +7,17 @@
     <sub>經典 KeyKey 打字手感，為 macOS 原生重鑄。粵語優先，齊備速成、倉頡、五筆畫、注音與自訂 <code>.cin</code> 全套繁體中文輸入法。</sub>
   </p>
 
+  <table>
+    <tr>
+      <td align="center">
+        🖥️ <strong>Also Available for Windows 11!</strong> Looking for the Windows edition? Get <strong><a href="https://github.com/keithligh/KeyKeyWin">KeyKey for Windows 11 (<code>KeyKeyWin</code>) →</a></strong><br />
+        <sub>Same pure-Rust engine, 10 input methods, <code>.plist</code> settings &amp; user phrase database across Windows 11 and macOS &nbsp;·&nbsp; Powered by <a href="https://github.com/keithligh/NewYale"><strong>NewYale (新耶魯)</strong></a></sub>
+      </td>
+    </tr>
+  </table>
+
   <p>
-    <sub>KeyKeyMac created by <strong>Keith Li</strong>, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a> &nbsp;·&nbsp; Windows 11 Edition: <a href="https://github.com/keithligh/KeyKeyWin"><strong>KeyKeyWin</strong></a> &nbsp;·&nbsp; Default Cantonese Scheme: <a href="https://github.com/keithligh/NewYale"><strong>NewYale (新耶魯)</strong></a></sub>
+    <sub>KeyKeyMac created by <strong>Keith Li</strong>, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a></sub>
   </p>
 
   <p>
@@ -70,6 +79,9 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 ---
 
 ## Download and Install
+
+> [!TIP]
+> **Using Windows 11 (or both Mac & Windows)?** A native **Windows 11 edition** is also available: **[Get KeyKey for Windows 11 (`keithligh/KeyKeyWin`) →](https://github.com/keithligh/KeyKeyWin)** (`x64` & `WOW64 x86` installer + portable `.zip`, 100% compatible settings & user phrase database).
 
 **macOS 13 Ventura or later (Universal: Apple Silicon `arm64` & Intel `x86_64`):**
 

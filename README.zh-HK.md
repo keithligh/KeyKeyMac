@@ -7,8 +7,17 @@
     <sub>The classic KeyKey typing soul, reborn natively for macOS. Cantonese-first, full Traditional Chinese IME suite.</sub>
   </p>
 
+  <table>
+    <tr>
+      <td align="center">
+        🖥️ <strong>同時提供 Windows 11 原生正式版！</strong> 需要 Windows 版本？立即前往 <strong><a href="https://github.com/keithligh/KeyKeyWin">KeyKey for Windows 11 (<code>KeyKeyWin</code>) →</a></strong><br />
+        <sub>Windows 11 與 macOS 共用同一套純 Rust 核心、10 種輸入法、<code>.plist</code> 設定與個人詞庫 &nbsp;·&nbsp; 預設配搭 <a href="https://github.com/keithligh/NewYale"><strong>新耶魯 (NewYale)</strong></a> 粵語方案</sub>
+      </td>
+    </tr>
+  </table>
+
   <p>
-    <sub>KeyKeyMac 由 <strong>Keith Li</strong> 創作，歡迎於 <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> 或 <a href="https://keithli.com">keithli.com</a> 追蹤我 &nbsp;·&nbsp; Windows 11 版本：<a href="https://github.com/keithligh/KeyKeyWin"><strong>KeyKeyWin</strong></a> &nbsp;·&nbsp; 專屬粵語方案：<a href="https://github.com/keithligh/NewYale"><strong>新耶魯 (NewYale)</strong></a></sub>
+    <sub>KeyKeyMac 由 <strong>Keith Li</strong> 創作，歡迎於 <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> 或 <a href="https://keithli.com">keithli.com</a> 追蹤我</sub>
   </p>
 
   <p>
@@ -70,6 +79,9 @@
 ---
 
 ## 下載及安裝
+
+> [!TIP]
+> **正在使用 Windows 11（或同時使用 Mac 與 Windows）？** 我們亦提供原生 **Windows 11 正式版**：**[前往下載 KeyKey for Windows 11（`keithligh/KeyKeyWin`）→](https://github.com/keithligh/KeyKeyWin)**（支援 `x64` 與 `WOW64 x86`，提供單檔安裝程式及免安裝 `.zip`，設定與個人詞庫與 macOS 完全互通）。
 
 **macOS 13 Ventura 或更新版本（通用版本：Apple Silicon `arm64` 及 Intel `x86_64`）：**
 
