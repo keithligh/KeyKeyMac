@@ -83,14 +83,14 @@ public final class PreferencesStore: ObservableObject {
     @Published public var cjClearOnError: Bool = true
     @Published public var cjWildcard: Bool = true
     @Published public var cjPunctStyle: String = ""
-    @Published public var cjAllowNonBig5: Bool = true
+    @Published public var cjCharSet: String = ""
 
     @Published public var simplexDynamicFreq: Bool = true
     @Published public var simplexSpaceFirst: Bool = false
     @Published public var simplexAutoCompose: Bool = false
     @Published public var simplexClearOnError: Bool = true
     @Published public var simplexPunctStyle: String = ""
-    @Published public var simplexAllowNonBig5: Bool = true
+    @Published public var simplexCharSet: String = ""
 
     // Tab 5: Generic (.cin modules)
     @Published public var genericModules: [KeyKeyCinTableInfo] = []
@@ -294,9 +294,16 @@ public final class PreferencesStore: ObservableObject {
         horizontalCandidatePanel = generalDoc.getString("OneDimensionalCandidatePanelStyle", defaultValue: "vertical").lowercased() == "horizontal"
         themeMode = generalDoc.getString("Win11ThemeMode", defaultValue: "Auto")
         candidateFontSize = max(10, min(32, generalDoc.getInt("CandidateListFontSize", defaultValue: 14)))
-        highlightColor = generalDoc.getString("HighlightColor", defaultValue: "")
-        backgroundColor = generalDoc.getString("CandidateWindowBackgroundColor", defaultValue: "")
-        textColor = generalDoc.getString("CandidateWindowTextColor", defaultValue: "")
+        let rawHighlightColor = generalDoc.getString("HighlightColor", defaultValue: "")
+        let rawCandBgColor = generalDoc.hasKey("CandidateWindowBackgroundColor")
+            ? generalDoc.getString("CandidateWindowBackgroundColor", defaultValue: "")
+            : generalDoc.getString("BackgroundColor", defaultValue: "")
+        let rawCandTextColor = generalDoc.hasKey("CandidateWindowTextColor")
+            ? generalDoc.getString("CandidateWindowTextColor", defaultValue: "")
+            : generalDoc.getString("TextColor", defaultValue: "")
+        highlightColor = KeyKeyThemePalette.normalizeStoredCandidateColor(rawHighlightColor)
+        backgroundColor = KeyKeyThemePalette.normalizeStoredCandidateColor(rawCandBgColor)
+        textColor = KeyKeyThemePalette.normalizeStoredCandidateColor(rawCandTextColor)
         showFloatingBar = generalDoc.getBool("ShouldShowFloatingBar", defaultValue: true)
         transparentStatusBar = generalDoc.getBool("ShouldUseTransparentStatusBar", defaultValue: false)
         useFloatingInputBuffer = generalDoc.getBool("ShouldUseFloatingInputBuffer", defaultValue: false)
@@ -351,7 +358,9 @@ public final class PreferencesStore: ObservableObject {
         cjClearOnError = cjDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
         cjWildcard = !cjDoc.getString("MatchZeroOrMoreChar", defaultValue: "*").isEmpty
         cjPunctStyle = cjDoc.getString("UseOverrideTable", defaultValue: "")
-        cjAllowNonBig5 = cjDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "") != "BIG-5"
+        cjCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
+            cjDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "")
+        )
 
         let simDoc = genericDocs[activeSimplexModuleId] ?? KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: userDir, moduleId: activeSimplexModuleId)
         genericDocs[activeSimplexModuleId] = simDoc
@@ -360,7 +369,9 @@ public final class PreferencesStore: ObservableObject {
         simplexAutoCompose = simDoc.getBool("ComposeWhileTyping", defaultValue: false)
         simplexClearOnError = simDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
         simplexPunctStyle = simDoc.getString("UseOverrideTable", defaultValue: "")
-        simplexAllowNonBig5 = simDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "") != "BIG-5"
+        simplexCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
+            simDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "")
+        )
     }
 
     public func commitCangjieSimplexToDocs() {
@@ -372,7 +383,7 @@ public final class PreferencesStore: ObservableObject {
             cjDoc.setString("MatchOneChar", cjWildcard ? "?" : "")
             cjDoc.setString("MatchZeroOrMoreChar", cjWildcard ? "*" : "")
             cjDoc.setString("UseOverrideTable", cjPunctStyle)
-            cjDoc.setString("UseCharactersSupportedByEncoding", cjAllowNonBig5 ? "" : "BIG-5")
+            cjDoc.setString("UseCharactersSupportedByEncoding", cjCharSet)
         }
         if let simDoc = genericDocs[activeSimplexModuleId] {
             simDoc.setBool("UseDynamicFrequency", simplexDynamicFreq)
@@ -380,7 +391,7 @@ public final class PreferencesStore: ObservableObject {
             simDoc.setBool("ComposeWhileTyping", simplexAutoCompose)
             simDoc.setBool("ClearReadingBufferAtCompositionError", simplexClearOnError)
             simDoc.setString("UseOverrideTable", simplexPunctStyle)
-            simDoc.setString("UseCharactersSupportedByEncoding", simplexAllowNonBig5 ? "" : "BIG-5")
+            simDoc.setString("UseCharactersSupportedByEncoding", simplexCharSet)
         }
     }
 
@@ -495,9 +506,14 @@ public final class PreferencesStore: ObservableObject {
         generalDoc.setString("OneDimensionalCandidatePanelStyle", horizontalCandidatePanel ? "horizontal" : "vertical")
         generalDoc.setString("Win11ThemeMode", themeMode)
         generalDoc.setString("CandidateListFontSize", "\(candidateFontSize)")
-        generalDoc.setString("HighlightColor", highlightColor)
-        generalDoc.setString("CandidateWindowBackgroundColor", backgroundColor)
-        generalDoc.setString("CandidateWindowTextColor", textColor)
+        let normHighlight = KeyKeyThemePalette.normalizeStoredCandidateColor(highlightColor)
+        let normBg = KeyKeyThemePalette.normalizeStoredCandidateColor(backgroundColor)
+        let normText = KeyKeyThemePalette.normalizeStoredCandidateColor(textColor)
+        generalDoc.setString("HighlightColor", normHighlight)
+        generalDoc.setString("CandidateWindowBackgroundColor", normBg)
+        generalDoc.setString("CandidateWindowTextColor", normText)
+        generalDoc.removeKey("BackgroundColor")
+        generalDoc.removeKey("TextColor")
         generalDoc.setBool("ShouldShowFloatingBar", showFloatingBar)
         generalDoc.setBool("ShouldUseTransparentStatusBar", transparentStatusBar)
         generalDoc.setBool("ShouldUseFloatingInputBuffer", useFloatingInputBuffer)
@@ -547,6 +563,11 @@ public final class PreferencesStore: ObservableObject {
 
             try KeyKeyPlistStore.saveUserCannedCategoriesAtomic(userDir: userDir, categories: userCannedCategories)
             KeyKeyPlistStore.signalConfigReload(userDir: userDir)
+            suppressDirty = true
+            highlightColor = normHighlight
+            backgroundColor = normBg
+            textColor = normText
+            suppressDirty = false
             isDirty = false
             return true
         } catch {

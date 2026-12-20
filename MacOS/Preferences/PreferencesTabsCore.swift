@@ -27,6 +27,30 @@ struct PunctuationStylePicker: View {
     }
 }
 
+struct CharacterSetPicker: View {
+    @ObservedObject var store: PreferencesStore
+    @Binding var selection: String
+
+    var body: some View {
+        let presets = KeyKeyLocalization.characterSetOptions(lang: store.uiLang)
+        let isCustom = !presets.contains(where: { $0.key == selection })
+        Picker(store.t("輸出字元集範圍：", "输出字符集范围：", "Character Set:"), selection: Binding(
+            get: { selection },
+            set: { newVal in
+                selection = newVal
+                store.markDirty()
+            }
+        )) {
+            ForEach(presets, id: \.key) { opt in
+                Text(opt.label).tag(opt.key)
+            }
+            if isCustom {
+                Text("\(store.t("自訂", "自定义", "Custom")): \(selection)").tag(selection)
+            }
+        }
+    }
+}
+
 // MARK: - Tab 1: General
 
 struct GeneralTabView: View {
@@ -391,10 +415,7 @@ struct CangjieSimplexTabView: View {
                             set: { store.cjWildcard = $0; store.markDirty() }
                         ))
                         PunctuationStylePicker(store: store, selection: $store.cjPunctStyle)
-                        Toggle(store.t("允許非 Big-5 擴展字（含香港增補字符集）", "允许非 Big-5 扩展字（含香港增补字符集）", "Allow Non-Big5 Extended Characters (HKSCS / Unicode)"), isOn: Binding(
-                            get: { store.cjAllowNonBig5 },
-                            set: { store.cjAllowNonBig5 = $0; store.markDirty() }
-                        ))
+                        CharacterSetPicker(store: store, selection: $store.cjCharSet)
                     }
                     .padding(6)
                 }
@@ -421,10 +442,7 @@ struct CangjieSimplexTabView: View {
                             set: { store.simplexClearOnError = $0; store.markDirty() }
                         ))
                         PunctuationStylePicker(store: store, selection: $store.simplexPunctStyle)
-                        Toggle(store.t("允許非 Big-5 擴展字（含香港增補字符集）", "允许非 Big-5 扩展字（含香港增补字符集）", "Allow Non-Big5 Extended Characters (HKSCS / Unicode)"), isOn: Binding(
-                            get: { store.simplexAllowNonBig5 },
-                            set: { store.simplexAllowNonBig5 = $0; store.markDirty() }
-                        ))
+                        CharacterSetPicker(store: store, selection: $store.simplexCharSet)
                     }
                     .padding(6)
                 }

@@ -1,6 +1,72 @@
 import SwiftUI
 import AppKit
 
+// MARK: - Helper Candidate Color Picker Row (Presets + Native NSColorPanel ColorPicker + Direct Hex/Legacy Input)
+
+struct CandidateColorPickerRow: View {
+    @ObservedObject var store: PreferencesStore
+    let label: String
+    @Binding var selection: String
+    let fallbackColor: NSColor
+
+    var body: some View {
+        let presets = KeyKeyLocalization.candidateColorPresets(lang: store.uiLang)
+        let normalized = KeyKeyThemePalette.normalizeStoredCandidateColor(selection)
+        let matchedPresetKey = presets.first(where: {
+            !$0.key.isEmpty && $0.key.caseInsensitiveCompare(normalized) == .orderedSame
+        })?.key
+        let parsedColor = KeyKeyThemePalette.parseHexColor(selection)
+        let pickerSelection: String = {
+            if normalized.isEmpty { return "" }
+            if let preset = matchedPresetKey { return preset }
+            return "__custom_active__"
+        }()
+
+        HStack(spacing: 8) {
+            Picker(label, selection: Binding(
+                get: { pickerSelection },
+                set: { newVal in
+                    if newVal != "__custom_active__", selection != newVal {
+                        selection = newVal
+                        store.markDirty()
+                    }
+                }
+            )) {
+                ForEach(presets, id: \.key) { opt in
+                    Text(opt.label).tag(opt.key)
+                }
+                if pickerSelection == "__custom_active__" {
+                    Text("\(store.t("自訂", "自定义", "Custom")) (\(normalized))").tag("__custom_active__")
+                }
+            }
+
+            ColorPicker(
+                "",
+                selection: Binding<Color>(
+                    get: { Color(nsColor: parsedColor ?? fallbackColor) },
+                    set: { newColor in
+                        if let hex = KeyKeyThemePalette.formatHexColor(NSColor(newColor)), selection != hex {
+                            selection = hex
+                            store.markDirty()
+                        }
+                    }
+                ),
+                supportsOpacity: false
+            )
+            .labelsHidden()
+
+            TextField(
+                store.t("預設", "默认", "Auto"),
+                text: Binding(
+                    get: { selection },
+                    set: { selection = $0; store.markDirty() }
+                )
+            )
+            .frame(width: 96)
+        }
+    }
+}
+
 // MARK: - Tab 6: Appearance (Live Candidate Preview & Interactive Sandbox)
 
 struct AppearanceTabView: View {
@@ -51,28 +117,26 @@ struct AppearanceTabView: View {
                             Text("\(store.t("候選字體大小：", "候选字体大小：", "Candidate Font Size:")) \(store.candidateFontSize) pt")
                         }
 
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading) {
-                                Text(store.t("高亮色 (#RRGGBB)", "高亮色 (#RRGGBB)", "Highlight (#RRGGBB)")).font(.caption)
-                                TextField("Auto", text: Binding(
-                                    get: { store.highlightColor },
-                                    set: { store.highlightColor = $0; store.markDirty() }
-                                )).frame(width: 110)
-                            }
-                            VStack(alignment: .leading) {
-                                Text(store.t("背景色 (#RRGGBB)", "背景色 (#RRGGBB)", "Background (#RRGGBB)")).font(.caption)
-                                TextField("Auto", text: Binding(
-                                    get: { store.backgroundColor },
-                                    set: { store.backgroundColor = $0; store.markDirty() }
-                                )).frame(width: 110)
-                            }
-                            VStack(alignment: .leading) {
-                                Text(store.t("文字色 (#RRGGBB)", "文字色 (#RRGGBB)", "Text (#RRGGBB)")).font(.caption)
-                                TextField("Auto", text: Binding(
-                                    get: { store.textColor },
-                                    set: { store.textColor = $0; store.markDirty() }
-                                )).frame(width: 110)
-                            }
+                        let currentPal = KeyKeyThemePalette.resolve(appearance: previewAppearance)
+                        VStack(alignment: .leading, spacing: 6) {
+                            CandidateColorPickerRow(
+                                store: store,
+                                label: store.t("選取反白色彩：", "选中高亮色彩：", "Text Highlight:"),
+                                selection: $store.highlightColor,
+                                fallbackColor: currentPal.highlightBackground
+                            )
+                            CandidateColorPickerRow(
+                                store: store,
+                                label: store.t("候選窗背景色彩：", "候选窗背景色彩：", "Background:"),
+                                selection: $store.backgroundColor,
+                                fallbackColor: currentPal.background
+                            )
+                            CandidateColorPickerRow(
+                                store: store,
+                                label: store.t("候選字文字色彩：", "候选字文字色彩：", "Text Color:"),
+                                selection: $store.textColor,
+                                fallbackColor: currentPal.primaryText
+                            )
                         }
                     }
                     .padding(6)

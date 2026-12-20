@@ -39,7 +39,22 @@ public struct MacKeyInput {
 public enum MacKeyTranslator {
     // Carbon virtual key codes (ANSI US-QWERTY)
     public static let vkReturn: UInt16 = 36
+    public static let vkKeypadDecimal: UInt16 = 65
+    public static let vkKeypadMultiply: UInt16 = 67
+    public static let vkKeypadPlus: UInt16 = 69
+    public static let vkKeypadDivide: UInt16 = 75
     public static let vkKeypadEnter: UInt16 = 76
+    public static let vkKeypadMinus: UInt16 = 78
+    public static let vkKeypad0: UInt16 = 82
+    public static let vkKeypad1: UInt16 = 83
+    public static let vkKeypad2: UInt16 = 84
+    public static let vkKeypad3: UInt16 = 85
+    public static let vkKeypad4: UInt16 = 86
+    public static let vkKeypad5: UInt16 = 87
+    public static let vkKeypad6: UInt16 = 88
+    public static let vkKeypad7: UInt16 = 89
+    public static let vkKeypad8: UInt16 = 91
+    public static let vkKeypad9: UInt16 = 92
     public static let vkSpace: UInt16 = 49
     public static let vkBackspace: UInt16 = 51
     public static let vkForwardDelete: UInt16 = 117
@@ -67,21 +82,21 @@ public enum MacKeyTranslator {
     public static let vkRightCommand: UInt16 = 54
 
     public static let numpadAsciiMap: [UInt16: UInt8] = [
-        82: UInt8(ascii: "0"),
-        83: UInt8(ascii: "1"),
-        84: UInt8(ascii: "2"),
-        85: UInt8(ascii: "3"),
-        86: UInt8(ascii: "4"),
-        87: UInt8(ascii: "5"),
-        88: UInt8(ascii: "6"),
-        89: UInt8(ascii: "7"),
-        91: UInt8(ascii: "8"),
-        92: UInt8(ascii: "9"),
-        65: UInt8(ascii: "."),
-        67: UInt8(ascii: "*"),
-        69: UInt8(ascii: "+"),
-        75: UInt8(ascii: "/"),
-        78: UInt8(ascii: "-")
+        vkKeypad0: UInt8(ascii: "0"),
+        vkKeypad1: UInt8(ascii: "1"),
+        vkKeypad2: UInt8(ascii: "2"),
+        vkKeypad3: UInt8(ascii: "3"),
+        vkKeypad4: UInt8(ascii: "4"),
+        vkKeypad5: UInt8(ascii: "5"),
+        vkKeypad6: UInt8(ascii: "6"),
+        vkKeypad7: UInt8(ascii: "7"),
+        vkKeypad8: UInt8(ascii: "8"),
+        vkKeypad9: UInt8(ascii: "9"),
+        vkKeypadDecimal: UInt8(ascii: "."),
+        vkKeypadMultiply: UInt8(ascii: "*"),
+        vkKeypadPlus: UInt8(ascii: "+"),
+        vkKeypadDivide: UInt8(ascii: "/"),
+        vkKeypadMinus: UInt8(ascii: "-")
     ]
 
     public static let ansiLetterMap: [UInt16: UInt8] = [
@@ -181,7 +196,7 @@ public enum MacKeyTranslator {
         return lower - 32
     }
 
-    /// Translates a `MacKeyInput` into `(ovKeyCode, ovModifiers, printableAscii, isNumpad)`.
+    /// Translates a `MacKeyInput` into `(ovKeyCode, ovModifiers, printableAscii)`.
     public static func translateToOVKey(
         input: MacKeyInput,
         capsLockAlphanumeric: Bool

@@ -60,7 +60,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.18-win11-2026", "S2: Lexicon version == 1.0.18-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.19-win11-2026", "S2: Lexicon version == 1.0.19-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -117,6 +117,58 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
         expect(KeyKeyLocalization.appearancePreviewCandidates == ["唔該晒", "唔該", "唔好意思"],
                "S3: Appearance candidate preview uses HK Cantonese examples (唔該晒, 唔該, 唔好意思)")
+
+        // v1.0.19: Character set options, normalization & unified candidate color parsing / legacy fallback
+        let charSetKeys = KeyKeyLocalization.characterSetOptions(lang: "zh-HK").map { $0.key }
+        expect(charSetKeys == ["", "BIG5-HKSCS", "BIG-5"]
+               && KeyKeyLocalization.normalizeCharacterSetEncoding("big5-hkscs") == "BIG5-HKSCS"
+               && KeyKeyLocalization.normalizeCharacterSetEncoding("big-5") == "BIG-5"
+               && KeyKeyLocalization.normalizeCharacterSetEncoding("CUSTOM-ENC") == "CUSTOM-ENC",
+               "S3: v1.0.19 CharacterSet options expose ['', 'BIG5-HKSCS', 'BIG-5'] and normalize presets while preserving custom values")
+
+        expect(KeyKeyThemePalette.parseCandidateColorRGB("#10B981") == KeyKeyRGBColor(r: 16, g: 185, b: 129)
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("#10b981") == "#10B981"
+               && KeyKeyThemePalette.parseCandidateColorRGB("#f80") == KeyKeyRGBColor(r: 255, g: 136, b: 0)
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("#f80") == "#FF8800"
+               && KeyKeyThemePalette.parseCandidateColorRGB("Color -16711936") == KeyKeyRGBColor(r: 0, g: 255, b: 0)
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("Color -16711936") == "#00FF00"
+               && KeyKeyThemePalette.parseCandidateColorRGB("Color 16 185 129") == KeyKeyRGBColor(r: 16, g: 185, b: 129)
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("Color 16 185 129") == "#10B981"
+               && KeyKeyThemePalette.parseCandidateColorRGB("Blue") == KeyKeyRGBColor(r: 37, g: 99, b: 235)
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("Blue") == "Blue"
+               && KeyKeyThemePalette.parseCandidateColorRGB("") == nil
+               && KeyKeyThemePalette.parseCandidateColorRGB("Auto") == nil
+               && KeyKeyThemePalette.parseCandidateColorRGB("default") == nil
+               && KeyKeyThemePalette.parseCandidateColorRGB("+12345") == nil
+               && KeyKeyThemePalette.normalizeStoredCandidateColor("+12345") == "",
+               "S3: v1.0.19 KeyKeyThemePalette parses #RRGGBB, #RGB, named colors, and legacy Yahoo! KeyKey 'Color ...' while rejecting signed hex/defaults")
+
+        let genPlistS3 = KeyKeyPlistStore.pathForModule(userDir: tempUser)
+        let gDocS3 = KeyKeyPlistStore.load(path: genPlistS3)
+        gDocS3.removeKey("CandidateWindowBackgroundColor")
+        gDocS3.removeKey("CandidateWindowTextColor")
+        gDocS3.setString("BackgroundColor", "#111827")
+        gDocS3.setString("TextColor", "#F9FAFB")
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS3, doc: gDocS3)
+        runtime.checkConfigStampsNow(signaled: true)
+        expect(runtime.appearanceSettings.backgroundColor == "#111827"
+               && runtime.appearanceSettings.textColor == "#F9FAFB",
+               "S3: v1.0.19 EngineRust falls back to legacy BackgroundColor/TextColor when modern keys are unset")
+
+        gDocS3.setString("CandidateWindowBackgroundColor", "")
+        gDocS3.setString("CandidateWindowTextColor", "")
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS3, doc: gDocS3)
+        runtime.checkConfigStampsNow(signaled: true)
+        expect(runtime.appearanceSettings.backgroundColor.isEmpty
+               && runtime.appearanceSettings.textColor.isEmpty,
+               "S3: v1.0.19 Explicit empty CandidateWindowBackgroundColor/TextColor overrides stale legacy BackgroundColor/TextColor")
+
+        gDocS3.removeKey("BackgroundColor")
+        gDocS3.removeKey("TextColor")
+        gDocS3.removeKey("CandidateWindowBackgroundColor")
+        gDocS3.removeKey("CandidateWindowTextColor")
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS3, doc: gDocS3)
+        runtime.checkConfigStampsNow(signaled: true)
     }
 
     // 4. SmartCantonese default IM (NewYale, 4-tier DAG, candidate_header, Space commits #1)
@@ -269,6 +321,47 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
         }
 
+        // v1.0.19: Physical Numpad candidate selection (1..9, 0 with MOD_NUMLOCK) and +/- paging
+        // in SmartCantonese even while AllowNumericToneInput = true (top-row digits remain tones).
+        cDoc.setString("RomanizationScheme", "NewYale")
+        cDoc.setBool("AllowNumericToneInput", true)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, neiRes) = typeAsciiOV(session, "nei")
+        let page0First = neiRes.candidates.first ?? ""
+        expect(neiRes.candidateVisible && neiRes.pageCount >= 2 && !page0First.isEmpty,
+               "S4: v1.0.19 SmartCantonese (AllowNumericToneInput=true) 'nei' opens multi-page panel (pages=\(neiRes.pageCount), #1='\(page0First)')")
+
+        let npPlus = MacKeyInput(keyCode: MacKeyTranslator.vkKeypadPlus, characters: "+")
+        let npMinus = MacKeyInput(keyCode: MacKeyTranslator.vkKeypadMinus, characters: "-")
+        let npOne = MacKeyInput(keyCode: MacKeyTranslator.vkKeypad1, characters: "1")
+
+        let plusProbed = session.testMacKey(npPlus)
+        let plusSnap = session.handleMacKey(npPlus)
+        expect(plusProbed && plusSnap.handled && plusSnap.currentPage == 1,
+               "S4: v1.0.19 SmartCantonese physical Numpad '+' advances candidate page (page=\(plusSnap.currentPage))")
+
+        let minusProbed = session.testMacKey(npMinus)
+        let minusSnap = session.handleMacKey(npMinus)
+        expect(minusProbed && minusSnap.handled && minusSnap.currentPage == 0,
+               "S4: v1.0.19 SmartCantonese physical Numpad '-' returns to page 0 (page=\(minusSnap.currentPage))")
+
+        let np1Probed = session.testMacKey(npOne)
+        let np1Snap = session.handleMacKey(npOne)
+        expect(np1Probed && np1Snap.handled && np1Snap.committedText == page0First && !np1Snap.candidateVisible,
+               "S4: v1.0.19 SmartCantonese physical Numpad '1' commits candidate #1 ('\(page0First)') even with AllowNumericToneInput=true (got '\(np1Snap.committedText)')")
+
+        // Top-row digit '5' on 'nei' still enters Cantonese tone 5 ('你')
+        let (_, nei5Res) = typeAsciiOV(session, "nei5")
+        expect(nei5Res.composingText == "你" || nei5Res.candidates.contains("你"),
+               "S4: v1.0.19 Top-row 'nei5' still applies numeric tone 5 ('你', got '\(nei5Res.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        cDoc.setBool("AllowNumericToneInput", false)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
         session.deactivate()
     }
 
@@ -370,6 +463,117 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    "S7: v1.0.18 \(modId) buffered Ctrl+, returns handled==true, beep==true, and preserves composing buffer ('\(bufCtrlComma.composingText)')")
             _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
         }
+
+        // v1.0.19: Cangjie 5 (HK) & Quick 5 (HK) `UseCharactersSupportedByEncoding = "BIG5-HKSCS"`
+        // keeps HK everyday characters (`邨`, `啲`, `着`, `𨋢`) while hiding rare non-HKSCS Ext-B+ glyphs,
+        // and supports universal open-panel physical Numpad '+' / '-' paging.
+        func lookupGenericCandidates(_ code: String, pressSpaceIfNotVisible: Bool = true) -> (committed: String, all: [String], last: KeyKeyStepSnapshot) {
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            var (committed, last) = typeAsciiOV(session, code)
+            if pressSpaceIfNotVisible && committed.isEmpty && !last.candidateVisible && !last.composingText.isEmpty {
+                last = session.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                committed += last.committedText
+            }
+            let all = last.allCandidates.isEmpty ? last.candidates : last.allCandidates
+            return (committed, all, last)
+        }
+
+        func containsCandidate(_ res: (committed: String, all: [String], last: KeyKeyStepSnapshot), _ glyph: String) -> Bool {
+            return res.committed == glyph || res.all.contains(glyph)
+        }
+
+        // 1. Generic-cj5-hk-cin: "" (All Unicode) vs "BIG5-HKSCS" vs "BIG-5" + Numpad +/- paging
+        expect(runtime.setPrimaryInputMethod("Generic-cj5-hk-cin"), "S7: v1.0.19 switch to Generic-cj5-hk-cin for BIG5-HKSCS audit")
+        let cj5Plist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "Generic-cj5-hk-cin")
+        let cj5Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-cj5-hk-cin")
+        cj5Doc.setString("UseCharactersSupportedByEncoding", "")
+        try? KeyKeyPlistStore.saveAtomic(path: cj5Plist, doc: cj5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let cj5All = lookupGenericCandidates("aa")
+        expect(containsCandidate(cj5All, "昌") && containsCandidate(cj5All, "\u{2D957}"),
+               "S7: v1.0.19 Generic-cj5-hk-cin default '' includes '昌' and rare Ext-F U+2D957 (count=\(cj5All.all.count))")
+        let cj5Multi = lookupGenericCandidates("a*")
+        let cj5NpNext = session.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypadPlus, characters: "+"))
+        let cj5NpPrev = session.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypadMinus, characters: "-"))
+        expect(cj5Multi.last.pageCount >= 2 && cj5NpNext.handled && cj5NpNext.currentPage == 1 && cj5NpPrev.handled && cj5NpPrev.currentPage == 0,
+               "S7: v1.0.19 Generic-cj5-hk-cin multi-page open panel ('a*', pages=\(cj5Multi.last.pageCount)) physical Numpad '+'/'-' pages 0 -> 1 -> 0")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        cj5Doc.setString("UseCharactersSupportedByEncoding", "BIG5-HKSCS")
+        try? KeyKeyPlistStore.saveAtomic(path: cj5Plist, doc: cj5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let cj5HkAa = lookupGenericCandidates("aa")
+        let cj5HkCun = lookupGenericCandidates("punl")
+        let cj5HkDi = lookupGenericCandidates("rhai")
+        let cj5HkZok = lookupGenericCandidates("tqbu")
+        let cj5HkLip = lookupGenericCandidates("jjyt")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        expect(containsCandidate(cj5HkAa, "昌")
+               && !containsCandidate(cj5HkAa, "\u{2D957}")
+               && containsCandidate(cj5HkCun, "邨")
+               && containsCandidate(cj5HkDi, "啲")
+               && containsCandidate(cj5HkZok, "着")
+               && containsCandidate(cj5HkLip, "𨋢"),
+               "S7: v1.0.19 Generic-cj5-hk-cin BIG5-HKSCS retains 昌/邨/啲/着/𨋢 and filters rare Ext-F U+2D957")
+
+        cj5Doc.setString("UseCharactersSupportedByEncoding", "BIG-5")
+        try? KeyKeyPlistStore.saveAtomic(path: cj5Plist, doc: cj5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let cj5Big5Aa = lookupGenericCandidates("aa")
+        let cj5Big5Cun = lookupGenericCandidates("punl")
+        let cj5Big5Di = lookupGenericCandidates("rhai")
+        let cj5Big5Lip = lookupGenericCandidates("jjyt")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        expect(containsCandidate(cj5Big5Aa, "昌")
+               && !containsCandidate(cj5Big5Aa, "\u{2D957}")
+               && !containsCandidate(cj5Big5Cun, "邨")
+               && !containsCandidate(cj5Big5Di, "啲")
+               && !containsCandidate(cj5Big5Lip, "𨋢"),
+               "S7: v1.0.19 Generic-cj5-hk-cin strict BIG-5 retains 昌 and hides HKSCS (邨/啲/𨋢) and rare Ext-F")
+
+        cj5Doc.setString("UseCharactersSupportedByEncoding", "")
+        try? KeyKeyPlistStore.saveAtomic(path: cj5Plist, doc: cj5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // 2. Generic-simplex5-hk-cin (Quick 5 HK): "" vs "BIG5-HKSCS"
+        expect(runtime.setPrimaryInputMethod("Generic-simplex5-hk-cin"), "S7: v1.0.19 switch to Generic-simplex5-hk-cin for BIG5-HKSCS audit")
+        let sim5Plist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "Generic-simplex5-hk-cin")
+        let sim5Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-simplex5-hk-cin")
+        sim5Doc.setString("UseCharactersSupportedByEncoding", "")
+        try? KeyKeyPlistStore.saveAtomic(path: sim5Plist, doc: sim5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let sim5AllJt = lookupGenericCandidates("jt")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        expect(containsCandidate(sim5AllJt, "𨋢")
+               && containsCandidate(sim5AllJt, "\u{2C50D}")
+               && containsCandidate(sim5AllJt, "\u{31DDA}"),
+               "S7: v1.0.19 Generic-simplex5-hk-cin default '' 'jt' includes 𨋢 and rare non-HKSCS Ext-E/H U+2C50D/U+31DDA")
+
+        sim5Doc.setString("UseCharactersSupportedByEncoding", "BIG5-HKSCS")
+        try? KeyKeyPlistStore.saveAtomic(path: sim5Plist, doc: sim5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let sim5HkPl = lookupGenericCandidates("pl")
+        let sim5HkRi = lookupGenericCandidates("ri")
+        let sim5HkTu = lookupGenericCandidates("tu")
+        let sim5HkJt = lookupGenericCandidates("jt")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        expect(containsCandidate(sim5HkPl, "邨")
+               && containsCandidate(sim5HkRi, "啲")
+               && containsCandidate(sim5HkTu, "着")
+               && containsCandidate(sim5HkJt, "𨋢")
+               && !containsCandidate(sim5HkJt, "\u{2C50D}")
+               && !containsCandidate(sim5HkJt, "\u{31DDA}"),
+               "S7: v1.0.19 Generic-simplex5-hk-cin BIG5-HKSCS retains 邨/啲/着/𨋢 and filters rare Ext-E/H U+2C50D/U+31DDA")
+
+        sim5Doc.setString("UseCharactersSupportedByEncoding", "")
+        try? KeyKeyPlistStore.saveAtomic(path: sim5Plist, doc: sim5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
         session.deactivate()
     }
 
@@ -568,7 +772,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1024", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1024 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1025", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1025 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -849,13 +1053,27 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                && prefsStoreSrc.contains("KeyKeyLocalization.defaultPhraseReadingMode")
                && prefsStoreSrc.contains("isRetiredCantoneseAbbrevReading"),
                "S12: PreferencesStore binds EnablePhonologicalAbbreviations, removes legacy EnableInitialAbbreviations on save, defaults phrase mode from PrimaryInputMethod, and rejects 粵簡:/ca:")
+        expect(prefsStoreSrc.contains("cjCharSet")
+               && prefsStoreSrc.contains("simplexCharSet")
+               && !prefsStoreSrc.contains("cjAllowNonBig5")
+               && !prefsStoreSrc.contains("simplexAllowNonBig5")
+               && prefsStoreSrc.contains("generalDoc.hasKey(\"CandidateWindowBackgroundColor\")")
+               && prefsStoreSrc.contains("generalDoc.hasKey(\"CandidateWindowTextColor\")")
+               && prefsStoreSrc.contains("generalDoc.removeKey(\"BackgroundColor\")")
+               && prefsStoreSrc.contains("generalDoc.removeKey(\"TextColor\")"),
+               "S12: v1.0.19 PreferencesStore wires 3-option cjCharSet/simplexCharSet, hasKey-gated legacy BackgroundColor/TextColor fallback, and retires legacy color keys on save")
         expect(prefsCoreSrc.contains("store.reverseLookupOptions()")
-               && prefsCoreSrc.contains("KeyKeyLocalization.cantoneseInitialAbbrevLabel"),
-               "S12: PreferencesTabsCore wires Reverse Lookup to reverseLookupOptions() and Cantonese checkbox to cantoneseInitialAbbrevLabel")
+               && prefsCoreSrc.contains("KeyKeyLocalization.cantoneseInitialAbbrevLabel")
+               && prefsCoreSrc.contains("CharacterSetPicker"),
+               "S12: PreferencesTabsCore wires Reverse Lookup to reverseLookupOptions(), Cantonese checkbox to cantoneseInitialAbbrevLabel, and Cangjie/Quick to CharacterSetPicker")
         expect(prefsExtraSrc.contains("KeyKeyLocalization.phraseScopeNote")
                && prefsExtraSrc.contains("KeyKeyLocalization.appearancePreviewCandidates")
+               && prefsExtraSrc.contains("CandidateColorPickerRow")
+               && prefsExtraSrc.contains("ColorPicker(")
+               && !prefsExtraSrc.contains("__pick_custom__")
+               && !prefsExtraSrc.contains("orderFrontColorPanel")
                && !prefsExtraSrc.contains("粵簡:"),
-               "S12: PreferencesTabsExtra renders phraseScopeNote, HK Cantonese appearancePreviewCandidates, and drops retired 粵簡: edit placeholder")
+               "S12: PreferencesTabsExtra renders phraseScopeNote, HK Cantonese appearancePreviewCandidates, CandidateColorPickerRow/ColorPicker (single NSColorPanel owner), and drops retired 粵簡: edit placeholder")
 
         // Installer License screen RTF contract: Distribution.xml + LicenseGen adaptive RTF verification
         let distXmlSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("Packaging/macOS/Distribution.xml"), encoding: .utf8)) ?? ""
@@ -901,7 +1119,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     && s.contains("Permission is hereby granted, free of charge, to any person obtaining a copy of this software")
                     && s.contains("1. OpenVanilla")
                     && s.contains("8b. NewYale")
-                    && s.contains("9. Explicitly Excluded")
+                    && s.contains("9. WHATWG Encoding Standard")
+                    && s.contains("10. Explicitly Excluded")
                     && !s.contains("## ")
                     && !s.contains("**")
                     && !s.contains("```")
@@ -924,7 +1143,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 }
             }
             expect(allRtfValid && zhHantHasLocalizedHeader,
-                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 9 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
+                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 10 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
             expect(allRtfAdaptiveColor,
                    "S12: All 4 License.rtf files encode dynamic System textColor (\\expandedcolortbl \\cname textColor;) so Installer.app NSTextView adapts cleanly to Light Mode, Dark Mode, and Print")
         } else {

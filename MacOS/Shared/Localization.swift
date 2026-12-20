@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.18"
+    public static let appVersion = "1.0.19"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.18):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.19):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -143,6 +143,61 @@ public enum KeyKeyLocalization {
                 key: "Punctuations-cj-halfwidth-cin",
                 label: t(lang, zhHK: "半形英文標點", zhCN: "半角英文标点", en: "Half-Width ASCII Punctuation")
             )
+        ]
+    }
+
+    public struct CharacterSetOption: Equatable {
+        public let key: String
+        public let label: String
+    }
+
+    public static func characterSetOptions(lang: String) -> [CharacterSetOption] {
+        return [
+            CharacterSetOption(
+                key: "",
+                label: t(lang, zhHK: "全部 Unicode 字元（預設）", zhCN: "全部 Unicode 字符（默认）", en: "All Unicode Characters (Default)")
+            ),
+            CharacterSetOption(
+                key: "BIG5-HKSCS",
+                label: t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+)")
+            ),
+            CharacterSetOption(
+                key: "BIG-5",
+                label: t(lang, zhHK: "僅傳統 Big5 字集", zhCN: "仅传统 Big5 字符集", en: "Traditional Big5 Only")
+            )
+        ]
+    }
+
+    public static func normalizeCharacterSetEncoding(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        if trimmed.caseInsensitiveCompare("BIG5-HKSCS") == .orderedSame {
+            return "BIG5-HKSCS"
+        }
+        if trimmed.caseInsensitiveCompare("BIG-5") == .orderedSame {
+            return "BIG-5"
+        }
+        return trimmed
+    }
+
+    public struct CandidateColorOption: Equatable {
+        public let key: String
+        public let label: String
+    }
+
+    public static func candidateColorPresets(lang: String) -> [CandidateColorOption] {
+        return [
+            CandidateColorOption(key: "", label: t(lang, zhHK: "跟隨主題預設", zhCN: "跟随主题默认", en: "Theme Default")),
+            CandidateColorOption(key: "Purple", label: t(lang, zhHK: "紫色 (Purple)", zhCN: "紫色 (Purple)", en: "Purple")),
+            CandidateColorOption(key: "Blue", label: t(lang, zhHK: "藍色 (Blue)", zhCN: "蓝色 (Blue)", en: "Blue")),
+            CandidateColorOption(key: "Green", label: t(lang, zhHK: "綠色 (Green)", zhCN: "绿色 (Green)", en: "Green")),
+            CandidateColorOption(key: "Red", label: t(lang, zhHK: "紅色 (Red)", zhCN: "红色 (Red)", en: "Red")),
+            CandidateColorOption(key: "Orange", label: t(lang, zhHK: "橙色 (Orange)", zhCN: "橙色 (Orange)", en: "Orange")),
+            CandidateColorOption(key: "Yellow", label: t(lang, zhHK: "黃色 (Yellow)", zhCN: "黄色 (Yellow)", en: "Yellow")),
+            CandidateColorOption(key: "Black", label: t(lang, zhHK: "黑色 (Black)", zhCN: "黑色 (Black)", en: "Black")),
+            CandidateColorOption(key: "DarkGray", label: t(lang, zhHK: "深灰 (DarkGray)", zhCN: "深灰 (DarkGray)", en: "Dark Gray")),
+            CandidateColorOption(key: "LightGray", label: t(lang, zhHK: "淺灰 (LightGray)", zhCN: "浅灰 (LightGray)", en: "Light Gray")),
+            CandidateColorOption(key: "White", label: t(lang, zhHK: "白色 (White)", zhCN: "白色 (White)", en: "White"))
         ]
     }
 
