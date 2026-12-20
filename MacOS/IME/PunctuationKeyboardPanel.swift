@@ -5,6 +5,7 @@ import AppKit
 public final class KeyKeyPunctuationKeyboardController: NSObject {
     private var panel: NSPanel?
     public var isVisible: Bool { panel?.isVisible == true }
+    internal var hostPanel: NSPanel? { panel }
     public var onSelectText: ((String) -> Void)?
 
     private static let rows: [[(String, String)]] = [
@@ -21,7 +22,7 @@ public final class KeyKeyPunctuationKeyboardController: NSObject {
     private func ensurePanel(uiLang: String) {
         if panel != nil { return }
         let p = NSPanel(
-            contentRect: NSRect(x: 200, y: 200, width: 556, height: 184),
+            contentRect: NSRect(x: 200, y: 200, width: 576, height: 184),
             styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
             backing: .buffered,
             defer: false
@@ -31,7 +32,7 @@ public final class KeyKeyPunctuationKeyboardController: NSObject {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.title = KeyKeyLocalization.t(uiLang, zhHK: "標點符號鍵盤", zhCN: "标点符号键盘", en: "Punctuation Keyboard")
 
-        let root = FlippedPunctView(frame: NSRect(x: 0, y: 0, width: 556, height: 184))
+        let root = FlippedPunctView(frame: NSRect(x: 0, y: 0, width: 576, height: 184))
         let btnW: CGFloat = 39
         let btnH: CGFloat = 36
         let gap: CGFloat = 3

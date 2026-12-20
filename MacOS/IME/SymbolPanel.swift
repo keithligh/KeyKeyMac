@@ -12,6 +12,7 @@ public final class KeyKeySymbolPanelController: NSObject {
     private var appearance = KeyKeyAppearanceSettings()
 
     public var isVisible: Bool { panel?.isVisible == true }
+    internal var hostPanel: NSPanel? { panel }
     public var onSelectSymbolText: ((String) -> Void)?
     public var onPersistPage: ((Int) -> Void)?
 

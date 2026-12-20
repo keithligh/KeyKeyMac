@@ -83,6 +83,8 @@ public final class KeyKeyToolTipAndToastController {
     private var toastPanel: NSPanel?
     private var toastView: ClickDismissBubbleView?
     private var toastTimer: Timer?
+    internal var hostToolTipPanel: NSPanel? { toolTipPanel }
+    internal var hostToastPanel: NSPanel? { toastPanel }
 
     public private(set) var isToolTipVisible: Bool = false
     public private(set) var isToastVisible: Bool = false

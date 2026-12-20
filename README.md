@@ -29,6 +29,7 @@
   <p>
     <a href="#download-and-install"><strong>Download &amp; Install</strong></a> &nbsp;·&nbsp;
     <a href="#our-story">Our Story</a> &nbsp;·&nbsp;
+    <a href="#visual-tour">Visual Tour</a> &nbsp;·&nbsp;
     <a href="#input-methods-and-everyday-shortcuts">Input Methods</a> &nbsp;·&nbsp;
     <a href="#why-keykeymac-stands-apart">Why KeyKeyMac</a> &nbsp;·&nbsp;
     <a href="#under-the-hood-systems-architecture">Architecture</a> &nbsp;·&nbsp;
@@ -37,6 +38,9 @@
     <a href="#support-keykeymac">Support</a> &nbsp;·&nbsp;
     <a href="#author">Author</a>
   </p>
+
+  <br />
+  <img src="docs/assets/hero-showcase.png" alt="KeyKeyMac Native AppKit UI Showcase: Floating Status Bars, Smart Cantonese Light &amp; Classic KeyKey Purple 10-Key Candidates, 18-Category Symbol Picker, and NewYale Reverse Lookup" width="100%" />
 </div>
 
 <br />
@@ -90,6 +94,47 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 
 - **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
 - **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `~/Library/Input Methods/KeyKey.app` (and any legacy `/Library/Input Methods/KeyKey.app`), forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
+
+---
+
+## Visual Tour
+
+Every screenshot below is captured directly from KeyKeyMac's production **AppKit / CoreText** `InputMethodKit` typing overlays and **SwiftUI** `KeyKeyPreferences.app` at Retina resolution.
+
+### Native On-Screen Tools & macOS Menu Bar Indicators
+
+<p align="center">
+  <img src="docs/assets/imk-tools-showcase.png" alt="KeyKeyMac 46-Key QWERTY Punctuation Keypad, Dark Appearance Symbol Picker, Horizontal Classic Candidate Bar, and macOS Light/Dark Retina Menu Bar Indicators" width="100%" />
+</p>
+
+<p align="center">
+  <sub><strong>Top:</strong> 46-key QWERTY Screen Punctuation Keypad (<code>Ctrl + Option + ,</code>) &amp; Dark Appearance 18-category Symbol Picker (<code>Ctrl + Option + .</code>) · <strong>Middle:</strong> Horizontal Classic Candidate Bar · <strong>Bottom:</strong> Crisp Retina Light &amp; Dark menu bar template icon and mode indicators (<code>粵 鬆 耶 速 倉 筆 注 A 全 簡</code>).</sub>
+</p>
+
+### Preferences & Customization (`KeyKeyPreferences.app`)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cantonese.png" alt="KeyKeyPreferences Smart Cantonese Settings Tab" width="100%" /><br />
+      <sub><strong>Smart Cantonese (<code>智慧粵語</code>):</strong> NewYale (default) / Yale / Sidney Lau / EduHK / Jyutping, Hong Kong lazy-sound fuzzy mergers, initial abbreviations &amp; configurable <code>Space</code> key.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cangjie.png" alt="KeyKeyPreferences Cangjie and Quick 5 and 3 Settings Tab" width="100%" /><br />
+      <sub><strong>Cangjie &amp; Quick (<code>5代 / 3代</code>):</strong> Independent Hong Kong Gen 5 and Classic Gen 3 settings, paired <code>*</code> / <code>?</code> wildcards, punctuation width &amp; HKSCS non-Big5 support.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-generic-cin.png" alt="KeyKeyPreferences Unified Generic and Custom .cin Tab" width="100%" /><br />
+      <sub><strong>Generic Shape &amp; Custom <code>.cin</code> Manager:</strong> Built-in RelaxHK, NewYale &amp; HK shape modules alongside 1-click <code>.cin</code> import, auto-compose fidelity &amp; dynamic MRU frequency ranking.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-appearance.png" alt="KeyKeyPreferences Appearance and Live Candidate Preview Tab" width="100%" /><br />
+      <sub><strong>Appearance &amp; Live Preview:</strong> Switch between macOS System Auto, Light, Dark, and Classic KeyKey Purple themes, vertical/horizontal candidates, custom colors &amp; live typing sandbox.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

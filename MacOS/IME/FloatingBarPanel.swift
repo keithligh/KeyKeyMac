@@ -191,6 +191,7 @@ public final class KeyKeyFloatingBarController {
     public var panelHidesOnDeactivate: Bool { panel?.hidesOnDeactivate ?? true }
     public var panelCollectionBehavior: NSWindow.CollectionBehavior { panel?.collectionBehavior ?? [] }
     public var panelLevel: NSWindow.Level { panel?.level ?? .normal }
+    internal var hostPanel: NSPanel? { panel }
 
     public init() {}
 

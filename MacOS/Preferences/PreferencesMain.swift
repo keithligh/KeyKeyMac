@@ -216,6 +216,7 @@ final class KeyKeyPreferencesAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+#if !KEYKEY_SCREENSHOT_GEN
 @main
 struct KeyKeyPreferencesAppMain {
     @MainActor
@@ -228,3 +229,4 @@ struct KeyKeyPreferencesAppMain {
         }
     }
 }
+#endif

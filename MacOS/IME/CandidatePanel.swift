@@ -195,6 +195,7 @@ private final class CandidateContentView: NSView {
 public final class KeyKeyCandidatePanelController {
     private var panel: NSPanel?
     private var contentView: CandidateContentView?
+    internal var hostPanel: NSPanel? { panel }
 
     public var onSelectPageIndex: ((Int) -> Void)?
     public var onChangePage: ((Bool) -> Void)?

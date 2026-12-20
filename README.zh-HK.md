@@ -29,6 +29,7 @@
   <p>
     <a href="#下載及安裝"><strong>下載及安裝</strong></a> &nbsp;·&nbsp;
     <a href="#初心與理念">初心與理念</a> &nbsp;·&nbsp;
+    <a href="#介面與工具預覽">介面預覽</a> &nbsp;·&nbsp;
     <a href="#內建輸入法與常用快捷鍵">輸入法與快捷鍵</a> &nbsp;·&nbsp;
     <a href="#為何選擇-keykeymac">為何選擇 KeyKeyMac</a> &nbsp;·&nbsp;
     <a href="#核心系統架構">系統架構</a> &nbsp;·&nbsp;
@@ -37,6 +38,9 @@
     <a href="#支持與推廣">支持專案</a> &nbsp;·&nbsp;
     <a href="#作者">作者</a>
   </p>
+
+  <br />
+  <img src="docs/assets/hero-showcase.png" alt="KeyKeyMac 原生 AppKit 介面預覽：浮動狀態列、macOS 淺色與經典紫黑 10 鍵候選窗、18 分類符號表及反查提示" width="100%" />
 </div>
 
 <br />
@@ -90,6 +94,47 @@
 
 - **應用程式內手動檢查更新：** 點按浮動語言列 `⚙`（或選單列輸入法選單）→ **檢查更新…**，或前往 **偏好設定 → 關於 → 立即檢查更新**。`KeyKeyPreferences.app` 僅於您主動點按時透過 HTTPS 查詢 GitHub Releases，並於開啟安裝包前嚴格驗證 `SHA256SUMS.txt`；升級完整保留 `~/Library/Application Support/KeyKey`。
 - **零殘留解除安裝：** 雙擊 `.dmg` 內的 **`Uninstall KeyKeyMac.command`**（或執行 `"./Packaging/macOS/Uninstall KeyKeyMac.command"`），即可自動停用並移除 `KeyKey.app` 與安裝收據，並預設安全保留 `~/Library/Application Support/KeyKey` 個人詞庫與自訂 `.cin` 表格（可於提示時選擇一併清除或加上 `--purge-user-data`）。
+
+---
+
+## 介面與工具預覽
+
+以下所有截圖均直接擷取自 KeyKeyMac 正式版原生 **AppKit / CoreText** 輸入法浮動介面與 **SwiftUI** `KeyKeyPreferences.app` 偏好設定程式（Retina 高解析度）。
+
+### 原生螢幕輔助工具與 macOS 選單列狀態圖示
+
+<p align="center">
+  <img src="docs/assets/imk-tools-showcase.png" alt="KeyKeyMac 46 鍵螢幕標點符號鍵盤、深色模式符號表、橫式經典候選窗與 macOS 深淺色 Retina 選單列狀態圖示" width="100%" />
+</p>
+
+<p align="center">
+  <sub><strong>上排：</strong>46 鍵 QWERTY 螢幕標點符號鍵盤（<code>Ctrl + Option + ,</code>）與深色模式 18 分類符號表（<code>Ctrl + Option + .</code>） · <strong>中排：</strong>橫式經典候選字列 · <strong>下排：</strong>清晰銳利的 macOS 深淺色 Retina 選單列範本圖示與輸入模式徽章（<code>粵 鬆 耶 速 倉 筆 注 A 全 簡</code>）。</sub>
+</p>
+
+### 偏好設定與個人化調整（`KeyKeyPreferences.app`）
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cantonese.png" alt="KeyKeyPreferences 智慧粵語設定分頁" width="100%" /><br />
+      <sub><strong>智慧粵語（<code>粵語</code>）：</strong>切換新耶魯（預設）／耶魯／劉錫祥／教院／粵拼、香港懶音容錯、聲母簡拼與空白鍵功能設定。</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cangjie.png" alt="KeyKeyPreferences 倉頡與速成五代及三代設定分頁" width="100%" /><br />
+      <sub><strong>倉頡與速成（<code>5代 / 3代</code>）：</strong>獨立管理香港五代與經典三代設定、萬用字元（<code>*</code> / <code>?</code>）、標點寬度及非 Big5 香港增補字集輸出。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-generic-cin.png" alt="KeyKeyPreferences 通用形碼與自訂 .cin 碼表管理分頁" width="100%" /><br />
+      <sub><strong>通用與自訂 <code>.cin</code> 管理（<code>通用</code>）：</strong>統一管理鬆馳粵拼、新耶魯與內建香港形碼模組，支援一鍵匯入自訂 <code>.cin</code> 表格與動態字頻排序。</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-appearance.png" alt="KeyKeyPreferences 外觀主題與即時候選字預覽分頁" width="100%" /><br />
+      <sub><strong>外觀與即時預覽（<code>外觀</code>）：</strong>自由切換 macOS 系統主題、淺／深色與經典 KeyKey 紫黑配色、直／橫式候選窗、自訂色彩與即時打字測試區。</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

@@ -38,6 +38,7 @@ private final class FloatingBufferView: NSView {
 public final class KeyKeyFloatingInputBufferController {
     private var panel: NSPanel?
     private var view: FloatingBufferView?
+    internal var hostPanel: NSPanel? { panel }
 
     public init() {}
 
