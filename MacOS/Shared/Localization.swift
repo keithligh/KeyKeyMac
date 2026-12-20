@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.16"
+    public static let appVersion = "1.0.17"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -69,6 +69,60 @@ public enum KeyKeyLocalization {
             )
         ]
     }
+
+    public struct ReverseLookupOption: Equatable {
+        public let key: String
+        public let label: String
+    }
+
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.17):
+    /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
+    /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
+    public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
+        return [
+            ReverseLookupOption(key: "", label: t(lang, zhHK: "停用字根反查", zhCN: "停用字根反查", en: "Disabled")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-NewYale-cin", label: t(lang, zhHK: "反查新耶魯 (NewYale)", zhCN: "反查新耶鲁 (NewYale)", en: "Reverse Lookup: NewYale Cantonese")),
+            ReverseLookupOption(key: "ReverseLookup-Cantonese-Yale", label: t(lang, zhHK: "反查粵語耶魯拼音 (Yale)", zhCN: "反查粤语耶鲁拼音 (Yale)", en: "Reverse Lookup: Cantonese Yale")),
+            ReverseLookupOption(key: "ReverseLookup-Cantonese-SidneyLau", label: t(lang, zhHK: "反查劉錫祥拼音 (Sidney Lau)", zhCN: "反查刘锡祥拼音 (Sidney Lau)", en: "Reverse Lookup: Sidney Lau")),
+            ReverseLookupOption(key: "ReverseLookup-Cantonese-EduHK", label: t(lang, zhHK: "反查教育學院拼音 (EduHK)", zhCN: "反查教育学院拼音 (EduHK)", en: "Reverse Lookup: EduHK / ILE")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-Relaxhk-cin", label: t(lang, zhHK: "反查鬆馳粵拼 (RelaxHK)", zhCN: "反查松驰粤拼 (RelaxHK)", en: "Reverse Lookup: RelaxHK Cantonese")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-cj5-hk-cin", label: t(lang, zhHK: "反查倉頡五代（香港）", zhCN: "反查仓颉五代（香港）", en: "Reverse Lookup: Cangjie 5 (HK)")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-cj-cin", label: t(lang, zhHK: "反查倉頡三代", zhCN: "反查仓颉三代", en: "Reverse Lookup: Cangjie 3")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-stroke5-cin", label: t(lang, zhHK: "反查五筆畫", zhCN: "反查五笔画", en: "Reverse Lookup: 5-Stroke")),
+            ReverseLookupOption(key: "ReverseLookup-Mandarin-bpmf-cin", label: t(lang, zhHK: "反查注音讀音", zhCN: "反查注音读音", en: "Reverse Lookup: Bopomofo")),
+            ReverseLookupOption(key: "ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin", label: t(lang, zhHK: "反查漢語拼音", zhCN: "反查汉语拼音", en: "Reverse Lookup: Hanyu Pinyin")),
+            // Jyutping MUST always be last built-in target!
+            ReverseLookupOption(key: "ReverseLookup-Cantonese-Jyutping", label: t(lang, zhHK: "反查粵語粵拼 (Jyutping)", zhCN: "反查粤语粤拼 (Jyutping)", en: "Reverse Lookup: Cantonese Jyutping"))
+        ]
+    }
+
+    public static func cantoneseInitialAbbrevLabel(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "首字母簡拼（實驗性，如 mgs → 唔該晒、jhy → 張學友）",
+            zhCN: "首字母简拼（实验性，如 mgs → 唔该晒、jhy → 张学友）",
+            en: "Initial abbreviations (Experimental, e.g. mgs → 唔該晒, jhy → 張學友)"
+        )
+    }
+
+    public static func defaultPhraseReadingMode(forPrimaryInputMethod primary: String) -> String {
+        if primary == "SmartMandarin" || primary == "TraditionalMandarin" {
+            return "Phonetic"
+        }
+        return "Cantonese"
+    }
+
+    public static func phraseScopeNote(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "適用於「智慧粵語」及「智慧注音」整句詞庫（單字碼表如新耶魯、鬆馳粵拼、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
+            zhCN: "适用于“智慧粤语”及“智慧注音”整句词库（单字码表如新耶鲁、松驰粤拼、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
+            en: "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character order when dynamic frequency is enabled)."
+        )
+    }
+
+    public static let appearancePreviewReading = "m goi sai"
+    public static let appearancePreviewCandidates = ["唔該晒", "唔該", "唔好意思"]
 
     public struct PunctuationStyleOption: Equatable {
         public let key: String

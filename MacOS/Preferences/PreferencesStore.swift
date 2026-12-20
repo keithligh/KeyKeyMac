@@ -185,6 +185,17 @@ public final class PreferencesStore: ObservableObject {
         return selectedGenericId.caseInsensitiveCompare("Generic-stroke5-cin") == .orderedSame
     }
 
+    public func reverseLookupOptions() -> [KeyKeyLocalization.ReverseLookupOption] {
+        var opts = KeyKeyLocalization.builtInReverseLookupOptions(lang: uiLang)
+        for cin in genericModules where !cin.isBuiltIn {
+            opts.append(KeyKeyLocalization.ReverseLookupOption(
+                key: "ReverseLookup-\(cin.moduleId)",
+                label: t("反查：", "反查：", "Reverse Lookup: ") + cin.localizedName(uiLang: uiLang)
+            ))
+        }
+        return opts
+    }
+
     public func loadAll() {
         suppressDirty = true
         defer { suppressDirty = false }
@@ -227,6 +238,7 @@ public final class PreferencesStore: ObservableObject {
         moduleRows = rows
 
         primaryInputMethod = generalDoc.getString("PrimaryInputMethod", defaultValue: KeyKeyPlistStore.defaultPrimaryInputMethod)
+        phraseReadingMode = KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: primaryInputMethod)
         initialInputMode = generalDoc.getString("InitialInputMode", defaultValue: "Chinese")
         ignoreShiftToggle = generalDoc.getBool("IgnoreShiftAsAlphanumericModeToggleKey", defaultValue: true)
         capsLockAlphanumeric = generalDoc.getBool("EnablesCapsLockAsAlphanumericModeToggle", defaultValue: false)
@@ -238,11 +250,7 @@ public final class PreferencesStore: ObservableObject {
         let aroundFilters = generalDoc.getArray("ActivatedAroundFilters")
         associatedPhrase = aroundFilters.contains("AssociatedPhrase")
         bopomofoCorrection = aroundFilters.contains("BopomofoCorrection")
-        if let rev = aroundFilters.first(where: { $0.hasPrefix("ReverseLookup-") }) {
-            reverseLookupId = String(rev.dropFirst("ReverseLookup-".count))
-        } else {
-            reverseLookupId = ""
-        }
+        reverseLookupId = aroundFilters.first(where: { $0.hasPrefix("ReverseLookup-") }) ?? ""
 
         oneKeyTriggerKey = generalDoc.getString("OneKeyTriggerKey", defaultValue: "")
         chineseConverterToggleKey = generalDoc.getString("ChineseConverterToggleKey", defaultValue: "")
@@ -251,7 +259,7 @@ public final class PreferencesStore: ObservableObject {
         // Cantonese (SmartCantonese)
         cantoScheme = cantoneseDoc.getString("RomanizationScheme", defaultValue: "NewYale")
         cantoFuzzyLazy = cantoneseDoc.getBool("FuzzyLazySounds", defaultValue: false)
-        cantoInitialAbbrev = cantoneseDoc.getBool("EnableInitialAbbreviations", defaultValue: false)
+        cantoInitialAbbrev = cantoneseDoc.getBool("EnablePhonologicalAbbreviations", defaultValue: false)
         cantoSelKeys = cantoneseDoc.getString("CandidateSelectionKeys", defaultValue: "1234567890")
         cantoSpaceCommitsFirst = cantoneseDoc.getBool("UseSpaceAsFirstCandidateSelectionKey", defaultValue: true)
         cantoBufferSize = max(5, min(30, cantoneseDoc.getInt("ComposingTextBufferSize", defaultValue: 15)))
@@ -476,7 +484,12 @@ public final class PreferencesStore: ObservableObject {
         }
         if associatedPhrase { around.append("AssociatedPhrase") }
         if bopomofoCorrection { around.append("BopomofoCorrection") }
-        if !reverseLookupId.isEmpty { around.append("ReverseLookup-\(reverseLookupId)") }
+        if !reverseLookupId.isEmpty {
+            let normalizedRev = reverseLookupId.hasPrefix("ReverseLookup-")
+                ? reverseLookupId
+                : "ReverseLookup-\(reverseLookupId)"
+            around.append(normalizedRev)
+        }
         generalDoc.setArray("ActivatedAroundFilters", around)
 
         generalDoc.setString("OneDimensionalCandidatePanelStyle", horizontalCandidatePanel ? "horizontal" : "vertical")
@@ -495,7 +508,8 @@ public final class PreferencesStore: ObservableObject {
         // SmartCantonese
         cantoneseDoc.setString("RomanizationScheme", cantoScheme)
         cantoneseDoc.setBool("FuzzyLazySounds", cantoFuzzyLazy)
-        cantoneseDoc.setBool("EnableInitialAbbreviations", cantoInitialAbbrev)
+        cantoneseDoc.setBool("EnablePhonologicalAbbreviations", cantoInitialAbbrev)
+        cantoneseDoc.removeKey("EnableInitialAbbreviations")
         cantoneseDoc.setString("CandidateSelectionKeys", cantoSelKeys)
         cantoneseDoc.setBool("UseSpaceAsFirstCandidateSelectionKey", cantoSpaceCommitsFirst)
         cantoneseDoc.setString("ComposingTextBufferSize", "\(cantoBufferSize)")
@@ -617,14 +631,23 @@ public final class PreferencesStore: ObservableObject {
         newPhraseReading = parts.joined(separator: " ")
     }
 
+    private static func isRetiredCantoneseAbbrevReading(_ s: String) -> Bool {
+        return s.hasPrefix("粵簡:") || s.lowercased().hasPrefix("ca:")
+    }
+
     public func addNewPhrase() {
         let p = newPhraseText.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawReading = newPhraseReading.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty, !rawReading.isEmpty else { return }
 
+        if Self.isRetiredCantoneseAbbrevReading(rawReading) {
+            phraseStatusMessage = t("無法新增詞彙，請檢查讀音格式。", "无法新增词汇，请检查读音格式。", "Failed to add phrase. Check reading format.")
+            return
+        }
+
         let finalReading: String
         if phraseReadingMode == "Cantonese" {
-            if rawReading.hasPrefix("粵:") || rawReading.hasPrefix("粵簡:") || rawReading.hasPrefix("粵調:") ||
+            if rawReading.hasPrefix("粵:") || rawReading.hasPrefix("粵調:") || rawReading.hasPrefix("粵耶:") ||
                 rawReading.contains(":") {
                 finalReading = rawReading
             } else {
@@ -662,12 +685,35 @@ public final class PreferencesStore: ObservableObject {
             phraseStatusMessage = t("讀音不可為空。", "读音不可为空。", "Reading cannot be empty.")
             return false
         }
-        // Insert/validate new reading FIRST so a rejected reading never deletes the existing phrase!
-        guard KeyKeyPhraseBridge.addOrUpdate(dbPath: userPhraseDbPath, phrase: oldRow.phrase, reading: trimmed) else {
+        if Self.isRetiredCantoneseAbbrevReading(trimmed) {
             phraseStatusMessage = t("無法更新讀音，請檢查格式。", "无法更新读音，请检查格式。", "Failed to update phrase reading. Check format.")
             return false
         }
-        if oldRow.reading != trimmed {
+        let candidateReading: String
+        if !trimmed.contains(":") && oldRow.reading.hasPrefix("粵") {
+            let tokens = trimmed.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+            candidateReading = "\(cantoScheme.lowercased()):\(tokens.joined(separator: ","))"
+        } else {
+            candidateReading = trimmed
+        }
+        let beforeReadings = Set(
+            KeyKeyPhraseBridge.getAll(dbPath: userPhraseDbPath)
+                .filter { $0.phrase == oldRow.phrase }
+                .map { $0.reading }
+        )
+        // Insert/validate new reading FIRST so a rejected reading never deletes the existing phrase!
+        guard KeyKeyPhraseBridge.addOrUpdate(dbPath: userPhraseDbPath, phrase: oldRow.phrase, reading: candidateReading) else {
+            phraseStatusMessage = t("無法更新讀音，請檢查格式。", "无法更新读音，请检查格式。", "Failed to update phrase reading. Check format.")
+            return false
+        }
+        let afterReadings = Set(
+            KeyKeyPhraseBridge.getAll(dbPath: userPhraseDbPath)
+                .filter { $0.phrase == oldRow.phrase }
+                .map { $0.reading }
+        )
+        // Only delete the old reading key if a distinct canonical reading row was added/targeted.
+        let addedDistinctRow = afterReadings.count > beforeReadings.count
+        if oldRow.reading != candidateReading && (addedDistinctRow || (afterReadings.contains(oldRow.reading) && afterReadings.contains(candidateReading))) {
             _ = KeyKeyPhraseBridge.deletePhrase(dbPath: userPhraseDbPath, phrase: oldRow.phrase, reading: oldRow.reading)
         }
         phraseStatusMessage = t("已更新詞彙：\(oldRow.phrase)", "已更新词汇：\(oldRow.phrase)", "Updated phrase: \(oldRow.phrase)")

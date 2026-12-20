@@ -1,6 +1,7 @@
 .DS_Store
 /.antigravity/
 /.build/
+/.cache/
 /.swiftpm/
 /build/
 /dist/

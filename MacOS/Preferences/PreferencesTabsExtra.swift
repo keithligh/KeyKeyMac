@@ -82,7 +82,7 @@ struct AppearanceTabView: View {
                 GroupBox(store.t("即時預覽", "实时预览", "Live Preview")) {
                     let pal = KeyKeyThemePalette.resolve(appearance: previewAppearance)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("nei hou")
+                        Text(KeyKeyLocalization.appearancePreviewReading)
                             .font(.system(size: CGFloat(max(11, store.candidateFontSize - 1)), weight: .medium))
                             .foregroundColor(Color(nsColor: pal.headerText))
                             .padding(.horizontal, 8)
@@ -91,7 +91,7 @@ struct AppearanceTabView: View {
                             .background(Color(nsColor: pal.headerBackground))
                             .cornerRadius(6)
 
-                        let items = [("1", "你好"), ("2", "你號"), ("3", "呢好"), ("4", "你")]
+                        let items = KeyKeyLocalization.appearancePreviewCandidates.enumerated().map { ("\($0.offset + 1)", $0.element) }
                         if store.horizontalCandidatePanel {
                             HStack(spacing: 8) {
                                 ForEach(Array(items.enumerated()), id: \.offset) { idx, pair in
@@ -184,6 +184,11 @@ struct PhrasesTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text(KeyKeyLocalization.phraseScopeNote(lang: store.uiLang))
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack {
                 TextField(store.t("搜尋詞彙或讀音...", "搜索词汇或读音...", "Filter phrases or readings..."), text: $store.phraseFilter)
                 Text("\(store.t("共", "共", "Total")) \(filteredPhrases.count)")
@@ -285,7 +290,7 @@ struct PhrasesTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(store.t("編輯詞彙讀音：", "编辑词汇读音：", "Edit Phrase Reading:")) \(row.phrase)")
                     .font(.headline)
-                TextField(store.t("讀音（保留 粵: / 粵簡: / 粵調: 或注音）", "读音（保留 粵: / 粵簡: / 粵調: 或注音）", "Reading"), text: $store.editReadingDraft)
+                TextField(store.t("讀音（保留 粵: / 粵調: / 粵耶: 或注音）", "读音（保留 粵: / 粵调: / 粵耶: 或注音）", "Reading (e.g. 粵: / 粵調: / 粵耶: or Bopomofo)"), text: $store.editReadingDraft)
                     .frame(width: 340)
                 HStack {
                     Spacer()

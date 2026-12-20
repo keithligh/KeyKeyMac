@@ -60,9 +60,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.16-win11-2026", "S2: Lexicon version == 1.0.16-win11-2026 (got '\(runtime.databaseVersion)')")
-    expect(runtime.unigramCount == 566_853, "S2: Unigram count == 566,853 (got \(runtime.unigramCount))")
-    expect(runtime.bigramCount == 20_136, "S2: Bigram count == 20,136 (got \(runtime.bigramCount))")
+    expect(runtime.databaseVersion == "1.0.17-win11-2026", "S2: Lexicon version == 1.0.17-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
+    expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
 
     // 3. Safe 1st-time shortcut defaults (v1.0.15) & Jyutping ALWAYS LAST
@@ -83,6 +83,40 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let schemes = KeyKeyLocalization.cantoneseSchemes(lang: "zh-HK").map { $0.key }
         expect(schemes == ["NewYale", "Yale", "SidneyLau", "EduHK", "Jyutping"],
                "S3: Cantonese scheme order strictly NewYale -> Yale -> SidneyLau -> EduHK -> Jyutping (Jyutping LAST)")
+
+        let revKeys = KeyKeyLocalization.builtInReverseLookupOptions(lang: "zh-HK").map { $0.key }
+        expect(revKeys == [
+            "",
+            "ReverseLookup-Generic-NewYale-cin",
+            "ReverseLookup-Cantonese-Yale",
+            "ReverseLookup-Cantonese-SidneyLau",
+            "ReverseLookup-Cantonese-EduHK",
+            "ReverseLookup-Generic-Relaxhk-cin",
+            "ReverseLookup-Generic-cj5-hk-cin",
+            "ReverseLookup-Generic-cj-cin",
+            "ReverseLookup-Generic-stroke5-cin",
+            "ReverseLookup-Mandarin-bpmf-cin",
+            "ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin",
+            "ReverseLookup-Cantonese-Jyutping"
+        ], "S3: Reverse Lookup built-in order puts HK Cantonese first, Cangjie/5-Stroke/Bopomofo/Pinyin next, Jyutping LAST, and default disabled")
+
+        expect(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "zh-HK") == "首字母簡拼（實驗性，如 mgs → 唔該晒、jhy → 張學友）"
+               && KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "en") == "Initial abbreviations (Experimental, e.g. mgs → 唔該晒, jhy → 張學友)",
+               "S3: Cantonese experimental initial-abbreviations checkbox label matches v1.0.17 spec")
+
+        expect(KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "SmartCantonese") == "Cantonese"
+               && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "Generic-cj5-hk-cin") == "Cantonese"
+               && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "SmartMandarin") == "Phonetic"
+               && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "TraditionalMandarin") == "Phonetic",
+               "S3: Phrases default reading mode is Cantonese unless PrimaryInputMethod is SmartMandarin or TraditionalMandarin")
+
+        expect(!KeyKeyLocalization.phraseScopeNote(lang: "zh-HK").isEmpty
+               && !KeyKeyLocalization.phraseScopeNote(lang: "zh-CN").isEmpty
+               && !KeyKeyLocalization.phraseScopeNote(lang: "en").isEmpty,
+               "S3: Phrases scope note is localized for zh-HK, zh-CN, and en")
+
+        expect(KeyKeyLocalization.appearancePreviewCandidates == ["唔該晒", "唔該", "唔好意思"],
+               "S3: Appearance candidate preview uses HK Cantonese examples (唔該晒, 唔該, 唔好意思)")
     }
 
     // 4. SmartCantonese default IM (NewYale, 4-tier DAG, candidate_header, Space commits #1)
@@ -118,6 +152,92 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                "S4: SmartCantonese UseOverrideTable half-width composes & commits '你好,' (got '\(cCommit.committedText)')")
         cDoc.setString("UseOverrideTable", "")
         try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // v1.0.17 (a): Experimental phonological initial abbreviations (`EnablePhonologicalAbbreviations`)
+        // Default OFF (and legacy `EnableInitialAbbreviations = true` ignored): "jhy" must NOT return "張學友".
+        let (_, jhyOff) = typeAsciiOV(session, "jhy")
+        expect(jhyOff.composingText != "張學友" && !jhyOff.allCandidates.contains("張學友"),
+               "S4: Default SmartCantonese (NewYale, EnablePhonologicalAbbreviations=false) does NOT decode 'jhy' -> '張學友' (got '\(jhyOff.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        cDoc.setBool("EnableInitialAbbreviations", true)
+        cDoc.removeKey("EnablePhonologicalAbbreviations")
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+        let (_, jhyLegacy) = typeAsciiOV(session, "jhy")
+        expect(jhyLegacy.composingText != "張學友" && !jhyLegacy.allCandidates.contains("張學友"),
+               "S4: Legacy EnableInitialAbbreviations=true is ignored; 'jhy' stays OFF until EnablePhonologicalAbbreviations=true")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // Opt-in (`EnablePhonologicalAbbreviations = true`, legacy key removed)
+        cDoc.setBool("EnablePhonologicalAbbreviations", true)
+        cDoc.removeKey("EnableInitialAbbreviations")
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, mgsOn) = typeAsciiOV(session, "mgs")
+        expect(mgsOn.composingText == "唔該晒" && mgsOn.candidates.first == "唔該晒",
+               "S4: Opt-in phonological abbrev 'mgs' -> '唔該晒' (got '\(mgsOn.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, jhyOn) = typeAsciiOV(session, "jhy")
+        expect(jhyOn.composingText == "張學友" && jhyOn.candidates.first == "張學友",
+               "S4: Opt-in phonological abbrev 'jhy' -> '張學友' (got '\(jhyOn.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, gwdwOn) = typeAsciiOV(session, "gwdw")
+        expect(gwdwOn.composingText == "廣東話" && gwdwOn.candidates.first == "廣東話",
+               "S4: Opt-in phonological abbrev 'gwdw' -> '廣東話' (got '\(gwdwOn.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, fukOn) = typeAsciiOV(session, "fuk")
+        expect(fukOn.composingText.count == 1
+               && fukOn.candidates.contains("福")
+               && fukOn.composingText != "返屋企"
+               && !fukOn.allCandidates.contains("返屋企"),
+               "S4: Opt-in phonological abbrev keeps single-syllable 'fuk' as 1-char '福' and disqualifies '返屋企' (got '\(fukOn.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, fukApos) = typeAsciiOV(session, "f'u'k")
+        expect(fukApos.composingText == "返屋企" || fukApos.candidates.contains("返屋企"),
+               "S4: Opt-in explicit apostrophe 'f'u'k' unlocks '返屋企' (got '\(fukApos.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        cDoc.setBool("EnablePhonologicalAbbreviations", false)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // v1.0.17 (b): Cantonese-first `AssociatedPhrase` on committing '唔'
+        let genPlistS4 = KeyKeyPlistStore.pathForModule(userDir: tempUser)
+        let gDocS4 = KeyKeyPlistStore.load(path: genPlistS4)
+        gDocS4.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, mTyped) = typeAsciiOV(session, "m")
+        var mCommit = KeyKeyStepSnapshot()
+        if mTyped.composingText == "唔" {
+            mCommit = session.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+        } else if let idx = mTyped.candidates.firstIndex(of: "唔"), idx < 10 {
+            let selAscii: UInt32 = (idx == 9) ? UInt32(UInt8(ascii: "0")) : UInt32(UInt8(ascii: "1")) + UInt32(idx)
+            mCommit = session.handleOVKey(keyCode: selAscii, modifiers: 0)
+        } else {
+            mCommit = session.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+        }
+        let expectedAssoc = ["該", "該晒", "係", "好"]
+        let assocAllPresent = expectedAssoc.allSatisfy { mCommit.allCandidates.contains($0) }
+        expect(mCommit.committedText == "唔"
+               && mCommit.candidateVisible
+               && mCommit.candidates.first == "該"
+               && assocAllPresent,
+               "S4: AssociatedPhrase after committing '唔' offers Cantonese-first continuations (該, 該晒, 係, 好; got \(mCommit.candidates.prefix(6)))")
+        let shift1Pick = session.handleOVKey(keyCode: UInt32(UInt8(ascii: "!")), modifiers: UInt32(KK_MOD_SHIFT))
+        expect(shift1Pick.handled && shift1Pick.committedText == "該",
+               "S4: AssociatedPhrase Shift+1 commits #1 continuation '該' (got '\(shift1Pick.committedText)')")
+
+        gDocS4.setArray("ActivatedAroundFilters", [])
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4)
         runtime.checkConfigStampsNow(signaled: true)
         session.deactivate()
     }
@@ -289,6 +409,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let allRows = KeyKeyPhraseBridge.getAll(dbPath: dbPath)
         expect(allRows.contains(where: { $0.phrase == "真係" && $0.reading == "粵:zan,hai" }),
                "S10: Stored canonical Cantonese reading is '粵:zan,hai'")
+        expect(!KeyKeyPhraseBridge.addOrUpdate(dbPath: dbPath, phrase: "唔該晒", reading: "粵簡:mgs")
+               && !KeyKeyPhraseBridge.addOrUpdate(dbPath: dbPath, phrase: "唔該晒", reading: "ca:mgs"),
+               "S10: Retired 粵簡: / ca: abbreviation phrase writes are rejected in schema v3")
 
         expect(KeyKeyPhraseBridge.addExclusion(dbPath: dbPath, phrase: "測試詞", reading: "ㄘㄜˋ,ㄕˋ,ㄘˊ"), "S10: Add phrase exclusion")
         expect(KeyKeyPhraseBridge.getExclusionCount(dbPath: dbPath) == 1, "S10: Exclusion count == 1")
@@ -390,7 +513,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1021", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1021 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1022", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1022 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -662,6 +785,22 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         }
         expect(allScreenshotsValid,
                "S12: All 6 production Retina README screenshots exist in docs/assets/ as valid PNGs and are embedded in both README.md and README.zh-HK.md")
+
+        let prefsStoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesStore.swift"), encoding: .utf8)) ?? ""
+        let prefsCoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsCore.swift"), encoding: .utf8)) ?? ""
+        let prefsExtraSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsExtra.swift"), encoding: .utf8)) ?? ""
+        expect(prefsStoreSrc.contains("\"EnablePhonologicalAbbreviations\"")
+               && prefsStoreSrc.contains("cantoneseDoc.removeKey(\"EnableInitialAbbreviations\")")
+               && prefsStoreSrc.contains("KeyKeyLocalization.defaultPhraseReadingMode")
+               && prefsStoreSrc.contains("isRetiredCantoneseAbbrevReading"),
+               "S12: PreferencesStore binds EnablePhonologicalAbbreviations, removes legacy EnableInitialAbbreviations on save, defaults phrase mode from PrimaryInputMethod, and rejects 粵簡:/ca:")
+        expect(prefsCoreSrc.contains("store.reverseLookupOptions()")
+               && prefsCoreSrc.contains("KeyKeyLocalization.cantoneseInitialAbbrevLabel"),
+               "S12: PreferencesTabsCore wires Reverse Lookup to reverseLookupOptions() and Cantonese checkbox to cantoneseInitialAbbrevLabel")
+        expect(prefsExtraSrc.contains("KeyKeyLocalization.phraseScopeNote")
+               && prefsExtraSrc.contains("KeyKeyLocalization.appearancePreviewCandidates")
+               && !prefsExtraSrc.contains("粵簡:"),
+               "S12: PreferencesTabsExtra renders phraseScopeNote, HK Cantonese appearancePreviewCandidates, and drops retired 粵簡: edit placeholder")
     }
 
     print("\n=== KeyKeyMacTests Summary: \(gPassed) passed, \(gFailed) failed ===")

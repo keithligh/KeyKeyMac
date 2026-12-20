@@ -16,7 +16,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.16" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.17" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon and Intel" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
@@ -74,18 +74,18 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 
 | Package | Description |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.16.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
-| [`KeyKeyMac-1.0.16-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/KeyKeyMac-1.0.16-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.16.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
-| [All Releases (`v1.0.16`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.16/SHA256SUMS.txt) (SHA-256 verification digests) |
+| **[`KeyKeyMac-1.0.17.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.17/KeyKeyMac-1.0.17.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
+| [`KeyKeyMac-1.0.17-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.17/KeyKeyMac-1.0.17-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.17.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
+| [All Releases (`v1.0.17`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.17/SHA256SUMS.txt) (SHA-256 verification digests) |
 
 ### 3-Step macOS Setup
 
-1. **Download & run `KeyKeyMac-1.0.16.pkg`** (or open `KeyKeyMac-1.0.16-Universal.dmg` and double-click `KeyKeyMac-1.0.16.pkg`).
+1. **Download & run `KeyKeyMac-1.0.17.pkg`** (or open `KeyKeyMac-1.0.17-Universal.dmg` and double-click `KeyKeyMac-1.0.17.pkg`).
    > **Note on macOS Gatekeeper (Unsigned Open-Source Builds):** Community builds compiled without a paid Apple Developer ID certificate are ad-hoc signed. If macOS displays *"cannot be opened because Apple cannot check it for malicious software"* or *"cannot verify developer"*, either:
-   > - **Right-click (Control-click)** `KeyKeyMac-1.0.16.pkg` → **Open**, or click **Open Anyway** in **System Settings → Privacy & Security**, or
+   > - **Right-click (Control-click)** `KeyKeyMac-1.0.17.pkg` → **Open**, or click **Open Anyway** in **System Settings → Privacy & Security**, or
    > - Clear the browser download quarantine flag in Terminal after verifying `SHA256SUMS.txt`:
    >   ```bash
-   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.16*
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.17*
    >   ```
 2. **Complete the Installer Wizard:** Installs `KeyKey.app` into `~/Library/Input Methods/KeyKey.app` (cleaning any legacy `/Library/Input Methods/KeyKey.app`) and automatically registers **KeyKey** in your macOS Input Sources.
 3. **Switch to KeyKey:** Press **`⌃Space`** (`Control + Space`) or the **Globe (`🌐`)** key. If **KeyKey** does not appear immediately in the menu bar, add it once under **System Settings → Keyboard → Text Input → Input Sources → Edit… → `+` → Chinese, Traditional → KeyKey**, or log out and back in once.
@@ -178,7 +178,7 @@ Every screenshot below is captured directly from KeyKeyMac's production **AppKit
 
 ## Why KeyKeyMac Stands Apart
 
-| Dimension | Legacy 2009 macOS KeyKey | KeyKeyMac (`v1.0.16`, 2026) |
+| Dimension | Legacy 2009 macOS KeyKey | KeyKeyMac (`v1.0.17`, 2026) |
 | :--- | :--- | :--- |
 | **Architecture** | 32-bit Intel / obsolete Objective-C++ | **Native Universal Binary (`arm64` Apple Silicon + `x86_64` Intel)** `InputMethodKit` + zero-crate pure-Rust engine |
 | **Lexicon Memory** | Per-keystroke SQLite lookups | **`KKLM2026` (`KeyKeyLexicon.klm`, `35.98 MB`)** zero-copy POSIX `mmap(PROT_READ, MAP_SHARED)` with FNV-1a verification |

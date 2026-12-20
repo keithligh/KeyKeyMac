@@ -19,11 +19,11 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.16</string>
+    <string>1.0.17</string>
     <key>CFBundleSignature</key>
     <string>KEYK</string>
     <key>CFBundleVersion</key>
-    <string>1021</string>
+    <string>1022</string>
     <key>InputMethodConnectionName</key>
     <string>KeyKey_1_Connection</string>
     <key>InputMethodServerControllerClass</key>

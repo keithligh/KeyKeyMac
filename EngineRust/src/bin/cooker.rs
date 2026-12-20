@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keykey_engine::cantonese::{
-    split_jyutping_syllable, CANTONESE_ABBREV_PREFIX, CANTONESE_KEY_PREFIX,
-    CANTONESE_PHRASE_TONES_PREFIX, CANTONESE_REV_PREFIX, CANTONESE_TONED_PREFIX,
+    jyutping_bases_to_onset_code, split_jyutping_syllable, CANTONESE_ANCHOR_PREFIX,
+    CANTONESE_KEY_PREFIX, CANTONESE_PHRASE_TONES_PREFIX, CANTONESE_REV_PREFIX,
+    CANTONESE_TONED_PREFIX,
 };
 use keykey_engine::cin::CinTable;
 use keykey_engine::klm::{write_klm_file, KlmBuildInput, LexiconStore};
@@ -100,7 +101,7 @@ fn parse_args() -> Result<CookerArgs, String> {
     let version = positional
         .get(1)
         .cloned()
-        .unwrap_or_else(|| "1.0.16-win11-2026".to_string());
+        .unwrap_or_else(|| "1.0.17-win11-2026".to_string());
     let klm_out = klm_out.unwrap_or_else(|| {
         output_db
             .parent()
@@ -125,7 +126,7 @@ fn is_cjk_char(ch: char) -> bool {
     (0x4E00..=0x9FFF).contains(&u)
         || (0x3400..=0x4DBF).contains(&u)
         || (0xF900..=0xFAFF).contains(&u)
-        || (0x20000..=0x2A6DF).contains(&u)
+        || (0x20000..=0x323AF).contains(&u)
 }
 
 fn contains_legacy_brand(s: &str) -> bool {
@@ -1079,13 +1080,51 @@ fn load_tc2sc_maps(
 fn build_associated_phrases(
     unigrams: &BTreeMap<String, BTreeMap<String, (f32, f32)>>,
 ) -> BTreeMap<String, String> {
-    let mut all_phrases: Vec<(f32, String)> = Vec::new();
+    // Curated core Hong Kong Cantonese colloquial continuations placed strictly ahead of
+    // statistical phrases so everyday HK starters (`唔`, `冇`, `傾`, `埋`, `執`, `搭`, `睇`, etc.)
+    // surface authentic Cantonese continuations on Shift+1..9 across every input method.
+    const HK_ASSOC_ANCHORS: &[(&str, &[&str])] = &[
+        ("唔", &["該", "該晒", "係", "好", "知", "駛", "緊要", "好意思", "同"]),
+        ("冇", &["問題", "嘢", "事", "計", "所謂", "辦法"]),
+        ("係", &["咪", "咁", "唔係", "囉", "呀"]),
+        ("睇", &["吓", "戲", "唔到", "醫生", "見", "法"]),
+        ("傾", &["偈", "計", "談"]),
+        ("埋", &["單", "嚟", "去"]),
+        ("執", &["笠", "嘢", "生"]),
+        ("搭", &["𨋢", "車", "鐵"]),
+        ("搞", &["掂", "笑", "錯"]),
+        ("靚", &["仔", "女", "湯"]),
+        ("茶", &["餐廳", "樓", "葉", "記"]),
+        ("香", &["港", "港人", "水"]),
+        ("港", &["人", "鐵", "島", "幣", "九"]),
+    ];
+
+    let mut by_head: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for &(head_str, tails) in HK_ASSOC_ANCHORS {
+        let head = head_str.to_string();
+        let list = by_head.entry(head.clone()).or_default();
+        for &tail_str in tails {
+            let tail = tail_str.to_string();
+            if list.len() < 24 && seen.insert((head.clone(), tail.clone())) {
+                list.push(tail);
+            }
+        }
+    }
+
+    // Two-tier Cantonese-first statistical extraction:
+    //   Tier 1 (`is_canto = true`): `@C:` Hong Kong Cantonese phrases with noise floor `prob > -6.20`
+    //     (top ~15,000 empirically frequent HK phrases, excluding rare dictionary tail compounds).
+    //   Tier 2 (`is_canto = false`): General Traditional Chinese fallback (`prob > -6.50`).
+    let mut best_by_tier_phrase: HashMap<(bool, String), f32> = HashMap::new();
     for (q, vals) in unigrams {
-        if is_special_lexicon_key(q) {
+        let is_canto = q.starts_with(CANTONESE_KEY_PREFIX) && !q.starts_with("@C:@ny:");
+        if !is_canto && is_special_lexicon_key(q) {
             continue;
         }
+        let score_floor = if is_canto { -6.20f32 } else { -6.50f32 };
         for (cur, &(prob, _)) in vals {
-            if prob <= -6.5 || contains_legacy_brand(cur) {
+            if prob <= score_floor || contains_legacy_brand(cur) {
                 continue;
             }
             let chars: Vec<char> = cur.chars().collect();
@@ -1093,19 +1132,32 @@ fn build_associated_phrases(
                 && chars.len() <= 5
                 && chars.iter().all(|&c| is_cjk_char(c))
             {
-                all_phrases.push((prob, cur.clone()));
+                best_by_tier_phrase
+                    .entry((is_canto, cur.clone()))
+                    .and_modify(|p| {
+                        if prob > *p {
+                            *p = prob;
+                        }
+                    })
+                    .or_insert(prob);
             }
         }
     }
+
+    let mut all_phrases: Vec<(bool, f32, String)> = best_by_tier_phrase
+        .into_iter()
+        .map(|((is_canto, phrase), prob)| (is_canto, prob, phrase))
+        .collect();
     all_phrases.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.1.cmp(&b.1))
+        b.0.cmp(&a.0)
+            .then_with(|| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.2.cmp(&b.2))
     });
 
-    let mut by_head: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut seen: HashSet<(String, String)> = HashSet::new();
-    for (_, phrase) in all_phrases {
+    for (_, _, phrase) in all_phrases {
         let mut chars = phrase.chars();
         let Some(head_ch) = chars.next() else {
             continue;
@@ -1959,7 +2011,7 @@ fn rebuild_cin_reverse(cin: &mut CinTable) {
     }
 }
 
-/// Cooks license-cleared Cantonese linguistic data (`@C:`, `@CT:`, `@CA:`, `@CR:` unigrams +
+/// Cooks license-cleared Cantonese linguistic data (`@C:`, `@CT:`, `@CR:`, `@CP:` unigrams +
 /// Cantonese compound bigrams) and the 3 Hong Kong built-in `.cin` tables (`Generic-cj5-hk-cin`,
 /// `Generic-simplex5-hk-cin`, `Generic-stroke5-cin`). Runs strictly AFTER Mandarin Passes 1–4b
 /// so existing Mandarin Golden TC behavior remains 100% invariant.
@@ -1971,7 +2023,6 @@ fn cook_cantonese_and_hk_tables(
 ) -> Result<Vec<(CinTable, bool)>, String> {
     let mut hk_char_rank: HashMap<String, usize> = HashMap::with_capacity(24_000);
     let mut rev_readings: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut abbrev_buckets: HashMap<String, Vec<(f32, String)>> = HashMap::new();
     let mut phrase_tones: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
     let mut canto_derived_bigrams: Vec<(f32, String, String, String, String, f32)> = Vec::new();
 
@@ -2091,20 +2142,6 @@ fn cook_cantonese_and_hk_tables(
                     insert_unigram_max(unigrams, &q, word, score, -0.25);
                     record_phrase_tones(&bk, word, &tones);
                     canto_phrases_added += 1;
-
-                    // Record 2..=4 char initial abbreviation for top 45,000 empirical HK phrases.
-                    if r < 45_000 && (2..=4).contains(&chars.len()) {
-                        let abbrev: String = bases
-                            .iter()
-                            .filter_map(|b| b.as_bytes().first().map(|&c| c as char))
-                            .collect();
-                        if abbrev.len() == chars.len() {
-                            abbrev_buckets
-                                .entry(abbrev)
-                                .or_default()
-                                .push((score, word.to_string()));
-                        }
-                    }
 
                     // Extract contextual compound bigrams from top 3..=4-char Cantonese phrases.
                     if r < 35_000
@@ -2299,20 +2336,6 @@ fn cook_cantonese_and_hk_tables(
                 let q = format!("{CANTONESE_KEY_PREFIX}{bk}");
                 insert_unigram_max(unigrams, &q, word, gap_score, -0.25);
                 record_phrase_tones(&bk, word, &tones);
-                if (2..=4).contains(&chars.len()) {
-                    let abbrev: String = bases
-                        .iter()
-                        .filter_map(|b| b.as_bytes().first().map(|&c| c as char))
-                        .collect();
-                    if abbrev.len() == chars.len() {
-                        // Collect all candidates; final `@CA:` emission sorts by score descending
-                        // before truncating so later alphabetical HK phrases are never starved.
-                        abbrev_buckets
-                            .entry(abbrev)
-                            .or_default()
-                            .push((gap_score, word.to_string()));
-                    }
-                }
                 added += 1;
             }
             println!("[KeyKeyDbCooker] Merged Rime Cantonese words (CC-BY-4.0): {added} rows");
@@ -2464,10 +2487,15 @@ fn cook_cantonese_and_hk_tables(
         ("深水埗", "sam1 seoi2 bou2", -2.20),
         ("灣仔", "waan1 zai2", -2.20),
         ("茶餐廳", "caa4 caan1 teng1", -2.25),
+        ("叉燒包", "caa1 siu1 baau1", -2.20),
         ("菠蘿包", "bo1 lo4 baau1", -2.30),
         ("打邊爐", "daa2 bin1 lou4", -2.30),
         ("行街", "haang4 gaai1", -2.25),
         ("睇戲", "tai2 hei3", -2.25),
+        ("唔好意思", "m4 hou2 ji3 si1", -2.05),
+        ("恭喜發財", "gung1 hei2 faat3 coi4", -2.15),
+        ("身體健康", "san1 tai2 gin6 hong1", -2.15),
+        ("心想事成", "sam1 soeng2 si6 sing4", -2.20),
     ];
     for &(phrase, reading, sc) in ESSENTIAL_CANTO_PHRASES {
         let mut bases = Vec::new();
@@ -2483,18 +2511,6 @@ fn cook_cantonese_and_hk_tables(
             let q = format!("{CANTONESE_KEY_PREFIX}{bk}");
             insert_unigram_floor(unigrams, &q, phrase, sc, -0.25);
             record_phrase_tones(&bk, phrase, &tones);
-            if (2..=4).contains(&bases.len()) {
-                let abbrev: String = bases
-                    .iter()
-                    .filter_map(|b| b.as_bytes().first().map(|&c| c as char))
-                    .collect();
-                if abbrev.len() == bases.len() {
-                    abbrev_buckets
-                        .entry(abbrev)
-                        .or_default()
-                        .push((sc, phrase.to_string()));
-                }
-            }
         }
     }
 
@@ -2657,29 +2673,6 @@ fn cook_cantonese_and_hk_tables(
         }
     }
 
-    // Emit `@CA:<initials>` abbreviation index (top 16 highest-frequency phrases per key)
-    let mut abbrev_cnt = 0usize;
-    for (abbrev, mut items) in abbrev_buckets {
-        items.sort_by(|a, b| {
-            b.0.partial_cmp(&a.0)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.1.cmp(&b.1))
-        });
-        let qk = format!("{CANTONESE_ABBREV_PREFIX}{abbrev}");
-        let mut emitted = 0usize;
-        let mut seen_w: HashSet<String> = HashSet::new();
-        for (sc, word) in items {
-            if seen_w.insert(word.clone()) {
-                insert_unigram_max(unigrams, &qk, &word, sc, -0.25);
-                emitted += 1;
-                abbrev_cnt += 1;
-                if emitted >= 16 {
-                    break;
-                }
-            }
-        }
-    }
-
     // Emit top 20,000 Cantonese compound bigrams + core HK anchor bigrams
     canto_derived_bigrams.sort_by(|a, b| {
         b.0.partial_cmp(&a.0)
@@ -2704,7 +2697,7 @@ fn cook_cantonese_and_hk_tables(
     }
 
     println!(
-        "[KeyKeyDbCooker] Cantonese lexicon cooked: @CR={rev_cnt}, @CP={cp_cnt}, @CA={abbrev_cnt}, canto_bigrams={canto_bi_cnt}"
+        "[KeyKeyDbCooker] Cantonese lexicon cooked: @CR={rev_cnt}, @CP={cp_cnt}, canto_bigrams={canto_bi_cnt}"
     );
 
     // 5. Build Generic-cj5-hk-cin (`倉頡五代（香港）`, MIT Jackchows/Cangjie5)
@@ -3005,6 +2998,82 @@ fn write_cin_table_to_sqlite(
     Ok(())
 }
 
+fn build_cantonese_anchor_index(
+    unigrams: &mut BTreeMap<String, BTreeMap<String, (f32, f32)>>,
+) {
+    // Explicit noise floors:
+    // - `ANCHOR_MIN_PROB_FLOOR` (-5.85): admits empirical everyday HK Cantonese 2..6-char phrases
+    //   (`yuetyam_jyutping.txt` + BMP/HKSCS `rime-cantonese` colloquialisms like `傾偈` -5.38,
+    //   `搭𨋢` -2.30, `茶餐廳` -2.25) while pruning encyclopedic/literary tail noise (`< -5.85`)
+    //   and keeping KLM delta strictly under 3.0 MB.
+    // - `ANCHOR_TOP_K` (10): matches a full 10-key candidate page (`1..9, 0`) without bloating
+    //   high-collision 2-letter keys (`@CI:hg`, `@CI:fg`).
+    const ANCHOR_MIN_PROB_FLOOR: f32 = -5.85;
+    const ANCHOR_TOP_K: usize = 10;
+
+    let mut grouped: BTreeMap<String, HashMap<String, (String, f32)>> = BTreeMap::new();
+    for (q, bucket) in unigrams.iter() {
+        let Some(bk) = q.strip_prefix(CANTONESE_KEY_PREFIX) else {
+            continue;
+        };
+        if bk.starts_with("@ny:") || !bk.contains('-') {
+            continue;
+        }
+        let bases: Vec<&str> = bk.split('-').collect();
+        let Some(code) = jyutping_bases_to_onset_code(&bases) else {
+            continue;
+        };
+        let char_len = bases.len();
+        for (word, &(prob, _)) in bucket {
+            if prob < ANCHOR_MIN_PROB_FLOOR
+                || word.chars().count() != char_len
+                || !word.chars().all(is_cjk_char)
+                || is_private_use_tofu(word)
+                || contains_legacy_brand(word)
+            {
+                continue;
+            }
+            let entry_map = grouped.entry(code.clone()).or_default();
+            entry_map
+                .entry(word.clone())
+                .and_modify(|cur| {
+                    if prob > cur.1 {
+                        *cur = (bk.to_string(), prob);
+                    }
+                })
+                .or_insert_with(|| (bk.to_string(), prob));
+        }
+    }
+
+    let mut group_count = 0usize;
+    let mut entry_count = 0usize;
+    for (code, word_map) in grouped {
+        let mut ranked: Vec<(String, String, f32)> = word_map
+            .into_iter()
+            .map(|(word, (bk, prob))| (word, bk, prob))
+            .collect();
+        ranked.sort_by(|a, b| {
+            b.2.partial_cmp(&a.2)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        ranked.truncate(ANCHOR_TOP_K);
+        if ranked.is_empty() {
+            continue;
+        }
+        let ci_key = format!("{CANTONESE_ANCHOR_PREFIX}{code}");
+        let bucket = unigrams.entry(ci_key).or_default();
+        group_count += 1;
+        for (word, bk, prob) in ranked {
+            bucket.insert(format!("{word}\t{bk}"), (prob, 0.0));
+            entry_count += 1;
+        }
+    }
+    println!(
+        "[KeyKeyDbCooker] Built Cantonese phonological anchor index (@CI:): {group_count} keys, {entry_count} phrase rows"
+    );
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     if let Some(parent) = args.output_db.parent() {
@@ -3084,6 +3153,11 @@ fn run() -> Result<(), String> {
 
     // Associated phrases
     let assoc = build_associated_phrases(&unigrams);
+
+    // Scheme-native Cantonese phonological initial-abbreviation anchor index (`@CI:`).
+    // Built strictly AFTER `apply_archaic_variant_guard` and `build_associated_phrases` so
+    // it inherits modern HK character forms without affecting `associated_phrases` or Mandarin.
+    build_cantonese_anchor_index(&mut unigrams);
 
     // Synthesize pure-MIT trilingual Unicode Symbol Picker categories (17 built-in + User Defined = 18)
     let canned_messages_xml = build_mit_canned_messages_xml();

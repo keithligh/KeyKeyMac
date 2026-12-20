@@ -273,6 +273,56 @@ def verify_cooked_artifacts(db_path: str, klm_path: str, from_source_only: bool 
                 raise RuntimeError(
                     f"Required table '{tbl}' has {count} rows (minimum required: {min_rows})"
                 )
+        retired_abbrev_count = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@CA:%'"
+        ).fetchone()[0]
+        if retired_abbrev_count != 0:
+            raise RuntimeError(
+                f"Cooked lexicon must contain 0 retired '@CA:%' rows, found {retired_abbrev_count}"
+            )
+        ci_anchor_count = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@CI:%'"
+        ).fetchone()[0]
+        min_ci_rows = 15 if from_source_only else 15000
+        if ci_anchor_count < min_ci_rows:
+            raise RuntimeError(
+                f"Cooked lexicon missing Cantonese '@CI:%' anchor index: {ci_anchor_count} rows (minimum {min_ci_rows})"
+            )
+        ci_mgs = cur.execute(
+            "SELECT current FROM unigrams WHERE qstring = '@CI:mgs' ORDER BY probability DESC LIMIT 1"
+        ).fetchone()
+        if not ci_mgs or ci_mgs[0] != "唔該晒\tm-goi-saai":
+            raise RuntimeError(
+                f"@CI:mgs top entry must be '唔該晒\\tm-goi-saai', got {ci_mgs}"
+            )
+        ci_gdw = cur.execute(
+            "SELECT current FROM unigrams WHERE qstring = '@CI:Gdw' ORDER BY probability DESC LIMIT 1"
+        ).fetchone()
+        if not ci_gdw or ci_gdw[0] != "廣東話\tgwong-dung-waa":
+            raise RuntimeError(
+                f"@CI:Gdw top entry must be '廣東話\\tgwong-dung-waa', got {ci_gdw}"
+            )
+        ci_zhj = cur.execute(
+            "SELECT COUNT(*) FROM unigrams WHERE qstring = '@CI:zhj' AND current = '張學友\tzoeng-hok-jau'"
+        ).fetchone()[0]
+        if ci_zhj != 1:
+            raise RuntimeError(
+                f"@CI:zhj must contain '張學友\\tzoeng-hok-jau', found {ci_zhj}"
+            )
+        assoc_m = cur.execute(
+            "SELECT data FROM associated_phrases WHERE headchar = '唔'"
+        ).fetchone()
+        if not assoc_m or not assoc_m[0].startswith("該,"):
+            raise RuntimeError(
+                f"associated_phrases['唔'] must start with Cantonese '該,', got {assoc_m}"
+            )
+        assoc_king = cur.execute(
+            "SELECT data FROM associated_phrases WHERE headchar = '傾'"
+        ).fetchone()
+        if not assoc_king or not assoc_king[0].startswith("偈,"):
+            raise RuntimeError(
+                f"associated_phrases['傾'] must start with Cantonese '偈,', got {assoc_king}"
+            )
         if not from_source_only:
             canto_count = cur.execute(
                 "SELECT COUNT(*) FROM unigrams WHERE qstring LIKE '@C:%'"
@@ -323,7 +373,7 @@ def main() -> int:
     parser.add_argument("--output", required=True, help="Output path for KeyKey.db")
     parser.add_argument("--klm-output", default=None, help="Output path for KeyKeyLexicon.klm")
     parser.add_argument("--cache-dir", default=None, help="Cache directory for pinned corpus artifacts")
-    parser.add_argument("--version", default="1.0.16-win11-2026", help="Cooked lexicon version string")
+    parser.add_argument("--version", default="1.0.17-win11-2026", help="Cooked lexicon version string")
     parser.add_argument("--from-source-only", action="store_true", help="Skip network corpus; cook strictly from built-in MIT fallback tables")
     args = parser.parse_args()
 

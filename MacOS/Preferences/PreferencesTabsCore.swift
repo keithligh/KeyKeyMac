@@ -54,7 +54,13 @@ struct GeneralTabView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Picker(store.t("主要輸入法：", "主要输入法：", "Primary Input Method:"), selection: Binding(
                             get: { store.primaryInputMethod },
-                            set: { store.primaryInputMethod = $0; store.markDirty() }
+                            set: {
+                                store.primaryInputMethod = $0
+                                if store.newPhraseText.isEmpty && store.newPhraseReading.isEmpty {
+                                    store.phraseReadingMode = KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: $0)
+                                }
+                                store.markDirty()
+                            }
                         )) {
                             ForEach(store.moduleRows.filter { $0.enabled }) { row in
                                 Text(row.displayName).tag(row.id)
@@ -88,13 +94,17 @@ struct GeneralTabView: View {
                             set: { store.associatedPhrase = $0; store.markDirty() }
                         ))
 
+                        let revOptions = store.reverseLookupOptions()
+                        let isCustomRev = !store.reverseLookupId.isEmpty && !revOptions.contains(where: { $0.key == store.reverseLookupId })
                         Picker(store.t("反查編碼：", "反查编码：", "Reverse Lookup:"), selection: Binding(
                             get: { store.reverseLookupId },
                             set: { store.reverseLookupId = $0; store.markDirty() }
                         )) {
-                            Text(store.t("關閉", "关闭", "Off")).tag("")
-                            ForEach(store.moduleRows) { row in
-                                Text(row.displayName).tag(row.id)
+                            ForEach(revOptions, id: \.key) { opt in
+                                Text(opt.label).tag(opt.key)
+                            }
+                            if isCustomRev {
+                                Text("\(store.t("自訂", "自定义", "Custom")): \(store.reverseLookupId)").tag(store.reverseLookupId)
                             }
                         }
                     }
@@ -178,7 +188,7 @@ struct CantoneseTabView: View {
                             set: { store.cantoFuzzyLazy = $0; store.markDirty() }
                         ))
 
-                        Toggle(store.t("啟用聲母簡拼（如 nh -> 你好）", "启用声母简拼（如 nh -> 你好）", "Enable Initial Abbreviations"), isOn: Binding(
+                        Toggle(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: store.uiLang), isOn: Binding(
                             get: { store.cantoInitialAbbrev },
                             set: { store.cantoInitialAbbrev = $0; store.markDirty() }
                         ))
