@@ -1,0 +1,285 @@
+<div align="center">
+  <img src="docs/assets/keykey-logo.png" alt="KeyKey for macOS Logo" width="108" height="108" />
+  <h1>KeyKey for macOS</h1>
+  <p>
+    <strong>The classic KeyKey typing soul, reborn natively for macOS.</strong><br />
+    A Cantonese-first <strong>Traditional Chinese IME suite</strong>, combining continuous <strong>Smart Cantonese</strong> with <strong>Quick &amp; Cangjie (5代 &amp; 3代)</strong>, <strong>5-Stroke</strong>, <strong>Phonetic (注音)</strong>, 1-click <strong><code>.cin</code> import</strong>, and an instant, 100% offline <strong>pure-Rust</strong> engine.<br />
+    <sub>經典 KeyKey 打字手感，為 macOS 原生重鑄。粵語優先，齊備速成、倉頡、五筆畫、注音與自訂 <code>.cin</code> 全套繁體中文輸入法。</sub>
+  </p>
+
+  <table>
+    <tr>
+      <td align="center">
+        🖥️ <strong>Also Available for Windows 11!</strong> Looking for the Windows edition? Get <strong><a href="https://github.com/keithligh/KeyKeyWin">KeyKey for Windows 11 (<code>KeyKeyWin</code>) →</a></strong><br />
+        <sub>Same pure-Rust engine, 10 input methods, <code>.plist</code> settings &amp; user phrase database across Windows 11 and macOS &nbsp;·&nbsp; Powered by <a href="https://github.com/keithligh/NewYale"><strong>NewYale (新耶魯)</strong></a></sub>
+      </td>
+    </tr>
+  </table>
+
+  <p>
+    <sub>KeyKeyMac created by <strong>Keith Li</strong>, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a></sub>
+  </p>
+
+  <p>
+    <a href="README.md"><strong>繁體中文</strong></a> &nbsp;|&nbsp; <strong>English</strong>
+  </p>
+
+  <p>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.18" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
+    <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon and Intel" height="24" /></a>
+    <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, 5-Stroke, Phonetic, .cin" height="24" /></a>
+    <a href="#under-the-hood-systems-architecture"><img src="docs/assets/badge-rust.svg" alt="Core Engine: Pure Rust, 0 Crates" height="24" /></a>
+    <a href="#privacy-and-clean-room-mit-licensing"><img src="docs/assets/badge-privacy.svg" alt="Privacy: Offline IME, 0 Telemetry" height="24" /></a>
+    <a href="LICENSE.txt"><img src="docs/assets/badge-license.svg" alt="License: MIT" height="24" /></a>
+    <a href="README.md"><img src="docs/assets/badge-lang-zh.svg" alt="README: 繁體中文" height="24" /></a>
+  </p>
+
+  <p>
+    <a href="#download-and-install"><strong>Download &amp; Install</strong></a> &nbsp;·&nbsp;
+    <a href="#windows-edition-and-newyale-ecosystem"><strong>Windows &amp; NewYale</strong></a> &nbsp;·&nbsp;
+    <a href="#our-story">Our Story</a> &nbsp;·&nbsp;
+    <a href="#visual-tour">Visual Tour</a> &nbsp;·&nbsp;
+    <a href="#input-methods-and-everyday-shortcuts">Input Methods</a> &nbsp;·&nbsp;
+    <a href="#why-keykeymac-stands-apart">Why KeyKeyMac</a> &nbsp;·&nbsp;
+    <a href="#under-the-hood-systems-architecture">Architecture</a> &nbsp;·&nbsp;
+    <a href="#privacy-and-clean-room-mit-licensing">Licensing</a> &nbsp;·&nbsp;
+    <a href="#building-and-testing-from-source">Build</a> &nbsp;·&nbsp;
+    <a href="#support-keykeymac">Support</a> &nbsp;·&nbsp;
+    <a href="#author">Author</a>
+  </p>
+
+  <br />
+  <img src="docs/assets/hero-showcase.png" alt="KeyKeyMac Native AppKit UI Showcase: Floating Status Bars, Smart Cantonese Light &amp; Classic KeyKey Purple 10-Key Candidates, 18-Category Symbol Picker, and NewYale Reverse Lookup" width="100%" />
+</div>
+
+<br />
+
+## Our Story
+
+**KeyKeyMac is built out of love — bringing the sister edition of [`KeyKeyWin`](https://github.com/keithligh/KeyKeyWin) natively to Apple Silicon and Intel Macs.** For nearly two decades, countless people loved classic KeyKey, not for gimmicks or bloat, but because it stayed out of your way: instant response, a clean floating bar, thoughtful candidate ordering, and effortless `.cin` tables that felt like second nature.
+
+It is also built to **preserve the living art of 「我手寫我口」 (*writing directly as we speak*)** for Cantonese speakers. Expressing everyday spoken Cantonese naturally (`唔該晒`, `喺邊度`, `屋企`, `傾偈`) is a cherished part of Hong Kong and Cantonese culture. While remaining a complete Traditional Chinese IME suite (Quick, Cangjie, 5-Stroke, Phonetic, and custom `.cin`), KeyKeyMac puts natural continuous Cantonese first so Cantonese speakers can write in their own voice effortlessly across macOS.
+
+**Built clean-room from the ground up, not a fork, for the next 20+ years.** KeyKeyMac shares the zero-dependency pure-Rust linguistic engine (`EngineRust/`) and `"KKLM2026"` zero-copy memory-mapped lexicon with `KeyKeyWin`, paired with native macOS `InputMethodKit` (`IMKServer` / `IMKInputController`), non-activating AppKit panels, a 9-tab SwiftUI/AppKit Preferences app, and macOS inbox `libsqlite3.dylib` WAL storage.
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/star-banner-en.svg" alt="Star KeyKeyMac on GitHub to help more Cantonese and Traditional Chinese users discover it" width="100%" /></a>
+</p>
+
+---
+
+## Fast, Familiar, Cantonese-First Traditional Chinese Suite
+
+- **Type Cantonese the way Hong Kong actually speaks:** Write full multi-syllable phrases naturally in **Smart Cantonese** (**NewYale** multi-habit default, **Yale**, **Sidney Lau (`劉錫祥`)**, **EduHK (`教院拼音`)**, and **LSHK Jyutping** always last), switch to Keith Li's bundled personal **RelaxHK Cantonese (`鬆馳粵拼`)** `.cin` (`11,671` entries), or use the bundled multi-habit **NewYale Cantonese (`新耶魯`)** single-character `.cin` (from [`keithligh/NewYale`](https://github.com/keithligh/NewYale)).
+- **Every Hong Kong & classic KeyKey mode ready out of the box:** Switch instantly between **Quick 5 (HK)**, **Cangjie 5 (HK)**, classic **Quick 3 (`速成三代`)**, **Cangjie 3 (`倉頡三代`)**, **5-Stroke (`五筆畫`)** (simultaneous `hspnz` + `wsadz` + Apple/HK `jkluio` + opt-in G6 one-handed Numpad mode), **Smart Phonetic (`好打注音`)**, and **Traditional Phonetic**, preserving authentic Hong Kong Traditional glyphs (`裏`, `着`, `羣`, `啓`, `峯`, `污`, `衞`, `綫`, `邨`, `滙`, `恒`, `麪`, `菓`, `鈎`) and HKSCS Plane-2 characters (`𨋢`) with zero Private Use Area "tofu" boxes.
+- **1-Click `.cin` custom tables:** Import UTF-8, UTF-16, or Big5/CP950 `.cin` tables in **Preferences → Generic** (or open `.cin` files directly with `KeyKeyPreferences.app`) with live dynamic candidate ordering.
+- **Native Universal macOS (`arm64` + `x86_64`), 100% offline IME engine:** Crisp Retina rendering in *macOS System Auto*, *Light*, *Dark*, or *Classic KeyKey Purple Dark* across Safari, Chrome, Notes, VS Code, JetBrains IDEs, and Terminal, with **zero cloud typing calls, zero telemetry, zero ads, and 100% Windows ↔ macOS settings/phrase `.plist` & SQLite compatibility**.
+
+---
+
+## Download and Install
+
+> [!TIP]
+> **Using Windows 11 (or both Mac & Windows)?** A native **Windows 11 edition** is also available: **[Get KeyKey for Windows 11 (`keithligh/KeyKeyWin`) →](https://github.com/keithligh/KeyKeyWin)** (`x64` & `WOW64 x86` installer + portable `.zip`, 100% compatible settings & user phrase database).
+
+**macOS 13 Ventura or later (Universal: Apple Silicon `arm64` & Intel `x86_64`):**
+
+| Package | Description |
+| :--- | :--- |
+| **[`KeyKeyMac-1.0.18.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.18/KeyKeyMac-1.0.18.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
+| [`KeyKeyMac-1.0.18-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.18/KeyKeyMac-1.0.18-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.18.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
+| [All Releases (`v1.0.18`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.18/SHA256SUMS.txt) (SHA-256 verification digests) |
+
+### 3-Step macOS Setup
+
+1. **Download & run `KeyKeyMac-1.0.18.pkg`** (or open `KeyKeyMac-1.0.18-Universal.dmg` and double-click `KeyKeyMac-1.0.18.pkg`).
+   > **Note on macOS Gatekeeper (Unsigned Open-Source Builds):** Community builds compiled without a paid Apple Developer ID certificate are ad-hoc signed. If macOS displays *"cannot be opened because Apple cannot check it for malicious software"* or *"cannot verify developer"*, either:
+   > - **Right-click (Control-click)** `KeyKeyMac-1.0.18.pkg` → **Open**, or click **Open Anyway** in **System Settings → Privacy & Security**, or
+   > - Clear the browser download quarantine flag in Terminal after verifying `SHA256SUMS.txt`:
+   >   ```bash
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.18*
+   >   ```
+2. **Complete the Installer Wizard:** Installs `KeyKey.app` into `~/Library/Input Methods/KeyKey.app` (cleaning any legacy `/Library/Input Methods/KeyKey.app`) and automatically registers **KeyKey** in your macOS Input Sources.
+3. **Switch to KeyKey:** Press **`⌃Space`** (`Control + Space`) or the **Globe (`🌐`)** key. If **KeyKey** does not appear immediately in the menu bar, add it once under **System Settings → Keyboard → Text Input → Input Sources → Edit… → `+` → Chinese, Traditional → KeyKey**, or log out and back in once.
+
+### How to Update & Clean Uninstall
+
+- **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
+- **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `~/Library/Input Methods/KeyKey.app` (and any legacy `/Library/Input Methods/KeyKey.app`), forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
+
+---
+
+## Windows Edition and NewYale Ecosystem
+
+| Companion Repository | Platform / Role | Why It Pairs with KeyKeyMac |
+| :--- | :--- | :--- |
+| **[`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)** | **Windows 11 Native Edition** (`x64` &amp; `WOW64 x86` TSF + Direct2D) | Also use a Windows PC, or sharing KeyKey with friends and teammates on Windows? **[KeyKeyWin](https://github.com/keithligh/KeyKeyWin)** is the flagship Windows 11 sister edition sharing the exact same zero-crate pure-Rust engine, `"KKLM2026"` zero-copy lexicon, 10 built-in input methods, `.plist` preferences, and `SmartMandarinUserData.db` SQLite WAL user phrases — so your typing flow and custom phrases move seamlessly between Windows and macOS. |
+| **[`keithligh/NewYale`](https://github.com/keithligh/NewYale)** | **新耶魯 (`NewYale`) Cantonese Romanization &amp; `.cin`** (`27,050` characters + HKSCS) | **[NewYale](https://github.com/keithligh/NewYale)** was clean-room designed **specifically to be used with `KeyKeyWin` and `KeyKeyMac`** — powering both continuous **Smart Cantonese** (as its default romanization scheme) and the bundled **`NewYale.cin`** single-character mode with offline dynamic frequency learning. Type Cantonese naturally the way Hong Kongers actually spell — uniting **Cantonese Yale**, **HK ID-card &amp; street-sign English** (`gwaan` / `kwan` / `guan` → `關`), **Sidney Lau**, **EduHK**, **Guangdong**, and 1-hop spoken **`懶音`** without typing tone numbers `1–6`. |
+
+---
+
+## Visual Tour
+
+Every screenshot below is captured directly from KeyKeyMac's production **AppKit / CoreText** `InputMethodKit` typing overlays and **SwiftUI** `KeyKeyPreferences.app` at Retina resolution.
+
+### Native On-Screen Tools & macOS Menu Bar Indicators
+
+<p align="center">
+  <img src="docs/assets/imk-tools-showcase.png" alt="KeyKeyMac 46-Key QWERTY Punctuation Keypad, Dark Appearance Symbol Picker, Horizontal Classic Candidate Bar, and macOS Light/Dark Retina Menu Bar Indicators" width="100%" />
+</p>
+
+<p align="center">
+  <sub><strong>Top:</strong> 46-key QWERTY Screen Punctuation Keypad (<code>Ctrl + Option + ,</code>) &amp; Dark Appearance 18-category Symbol Picker (<code>Ctrl + Option + .</code>) · <strong>Middle:</strong> Horizontal Classic Candidate Bar · <strong>Bottom:</strong> Crisp Retina Light &amp; Dark menu bar template icon and mode indicators (<code>粵 鬆 耶 速 倉 筆 注 A 全 簡</code>).</sub>
+</p>
+
+### Preferences & Customization (`KeyKeyPreferences.app`)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cantonese.png" alt="KeyKeyPreferences Smart Cantonese Settings Tab" width="100%" /><br />
+      <sub><strong>Smart Cantonese (<code>智慧粵語</code>):</strong> NewYale (default) / Yale / Sidney Lau / EduHK / Jyutping, Hong Kong lazy-sound fuzzy mergers, initial abbreviations &amp; configurable <code>Space</code> key.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-cangjie.png" alt="KeyKeyPreferences Cangjie and Quick 5 and 3 Settings Tab" width="100%" /><br />
+      <sub><strong>Cangjie &amp; Quick (<code>5代 / 3代</code>):</strong> Independent Hong Kong Gen 5 and Classic Gen 3 settings, paired <code>*</code> / <code>?</code> wildcards, punctuation width &amp; HKSCS non-Big5 support.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-generic-cin.png" alt="KeyKeyPreferences Unified Generic and Custom .cin Tab" width="100%" /><br />
+      <sub><strong>Generic Shape &amp; Custom <code>.cin</code> Manager:</strong> Built-in RelaxHK, NewYale &amp; HK shape modules alongside 1-click <code>.cin</code> import, auto-compose fidelity &amp; dynamic MRU frequency ranking.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/prefs-appearance.png" alt="KeyKeyPreferences Appearance and Live Candidate Preview Tab" width="100%" /><br />
+      <sub><strong>Appearance &amp; Live Preview:</strong> Switch between macOS System Auto, Light, Dark, and Classic KeyKey Purple themes, vertical/horizontal candidates, custom colors &amp; live typing sandbox.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Input Methods and Everyday Shortcuts
+
+### 10 Built-In Input Methods + Unlimited Custom `.cin` Tables
+
+| Input Method | Badge | Highlights & Key Capabilities |
+| :--- | :---: | :--- |
+| **Smart Cantonese (`智慧粵語`)** | `粵` | Continuous multi-syllable Viterbi engine supporting **NewYale** multi-habit (default), **Yale**, **Sidney Lau**, **EduHK**, and **LSHK Jyutping** (always last); built-in 1-hop spoken lazy-sound tolerance in NewYale; live `1–9, 0` selection; progressive phrase selection; 10-second reverse lookup tooltip. |
+| **RelaxHK Cantonese (`鬆馳粵拼`)** | `鬆` | Keith Li's personal Cantonese `.cin` table (`DataTables/Relaxhk.cin`, `11,671` entries) bundled verbatim with relaxed `懶音` tolerance, live candidates, Space paging, and MRU ordering. |
+| **NewYale Cantonese (`新耶魯`)** | `耶` | Bundled multi-habit Hong Kong Cantonese single-character `.cin` (`DataTables/NewYale.cin` from [`keithligh/NewYale`](https://github.com/keithligh/NewYale), `179,651` entries) preserving exact-key homophone buckets up to `4,096`. |
+| **Quick 5 HK (`速成五代（香港）`)** | `速` | Authentic Hong Kong 5th-gen Quick with recent-frequency ranking, HK standard glyphs, and HKSCS coverage. |
+| **Cangjie 5 HK (`倉頡五代（香港）`)** | `倉` | Hong Kong Cangjie 5 preserving HK glyph shapes (`裏`, `着`, `羣`, `啓`, `邨`, `滙`, `恒`, `麪`) and paired `<head>*<tail>` wildcards. |
+| **Quick 3 (`速成三代`)** | `速` | Classic KeyKey Quick 3 with curated-base NFC deduplication, zero PUA tofu glyphs, and independent `3代` preferences. |
+| **Cangjie 3 (`倉頡三代`)** | `倉` | Classic KeyKey Cangjie 3 matching traditional leading-candidate order with zero PUA tofu glyphs. |
+| **5-Stroke (`五筆畫`)** | `筆` | Supports standard `hspnz`, HK Cantonese `wsadz`, and macOS / G6 right-hand `jklui` (`o` = `*` wildcard) simultaneously, plus opt-in **G6 one-handed Numpad mode** (`78945 = 一丨丿丶乛`, `6 = *`, `.` delete/unlock, `0` lock for `1–9`, `+ / -` page) at the top of **Preferences → Generic → 5-Stroke**. |
+| **Smart Phonetic (`好打注音`)** | `注` | Continuous Traditional Chinese Bopomofo Viterbi engine backed by 2026 McBopomofo + OpenFormosa corpus, with `BopomofoCorrection`. |
+| **Traditional Phonetic (`傳統注音`)** | `注` | Classic character-by-character Bopomofo with 5 keyboard layouts and optional Big5 filter. |
+| **Custom `.cin` Tables (`自訂碼表`)** | `泛` | Import UTF-8, UTF-16, or Big5/CP950 `.cin` tables in **Preferences → Generic** with live auto-compose, HKSCS Plane-2 (`𨋢`), and dynamic frequency ordering. |
+
+### Everyday macOS Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌃Space` or `🌐` (Globe) | Switch macOS input source to **KeyKey** |
+| `Shift` *(tap, opt-in)* or `Caps Lock` *(opt-in)* | Toggle Chinese / English mode *(disabled by default so `Shift` never interferes with IDEs such as PyCharm / IntelliJ Double-Shift; enable in Preferences → General)* |
+| `Ctrl + \` | Cycle enabled KeyKey input methods |
+| `1–9, 0` | Select candidate directly on every keystroke |
+| `Space` | Send first / highlighted candidate *(default)* or page to next candidates *(configurable in Preferences → Cantonese)* |
+| `Ctrl + 2..6` or `Shift + ←/→` + `Enter` | Save an inline custom Cantonese phrase on the fly |
+| `Tab` | Split syllables manually (`斷詞`) during Cantonese composition |
+| `Ctrl + Option + .` | Open the 18-category **Symbol & Snippet Picker** |
+| `Ctrl + Option + ,` | Open the 46-key **Screen Punctuation Keypad** |
+| `Ctrl + Option + S` *(opt-in)* | Optional shortcut to toggle Traditional / Simplified Chinese (`OpenCC` TC→SC; disabled by default; Floating Bar `[繁]`/`[簡]` always available) |
+| `Ctrl + Option + G` *(opt-in)* | Optional shortcut to repeat last committed text *(disabled by default)* |
+| `Ctrl + 9` | Open inline **Evaluator** calculator (`=expr`) |
+| `` ` `` *(opt-in)* | Optional **One-Key** menu *(disabled by default so backtick never interferes with coding or Markdown)* |
+
+---
+
+## Why KeyKeyMac Stands Apart
+
+| Dimension | Legacy 2009 macOS KeyKey | KeyKeyMac (`v1.0.18`, 2026) |
+| :--- | :--- | :--- |
+| **Architecture** | 32-bit Intel / obsolete Objective-C++ | **Native Universal Binary (`arm64` Apple Silicon + `x86_64` Intel)** `InputMethodKit` + zero-crate pure-Rust engine |
+| **Lexicon Memory** | Per-keystroke SQLite lookups | **`KKLM2026` (`KeyKeyLexicon.klm`, `35.98 MB`)** zero-copy POSIX `mmap(PROT_READ, MAP_SHARED)` with FNV-1a verification |
+| **User Phrase Sync** | Legacy out-of-process RPC | macOS inbox **`libsqlite3.dylib` in WAL mode** with lock-free `data_version` epoch sync (`~/Library/Application Support/KeyKey`) |
+| **Cantonese & HK Suite** | Basic `.cin` lookups or Taiwan-only Mandarin | **Continuous Smart Cantonese Viterbi** (*NewYale* default, *Yale*, *Sidney Lau*, *EduHK*, *Jyutping* last) + **RelaxHK** + **NewYale** + HK **Quick/Cangjie `5代` & `3代`** + **5-Stroke G6** |
+| **Cross-Platform Parity** | macOS-only legacy format | **100% `.plist` & SQLite WAL schema compatibility** with [`KeyKeyWin`](https://github.com/keithligh/KeyKeyWin) for effortless Windows ↔ macOS migration |
+| **IP & Reproducibility** | Opaque legacy binary blobs | **MIT License**; **19 SHA-256-pinned plain-text datasets** + Keith Li's `Relaxhk.cin` (`MIT`) & `NewYale.cin` (`MIT` / `CC-BY-4.0`) |
+
+---
+
+## Under the Hood: Systems Architecture
+
+<p align="center">
+  <img src="docs/assets/architecture-overview.svg" alt="KeyKeyMac Systems Architecture: Reproducible 19-Dataset Lexicon Pipeline and Native macOS InputMethodKit + Pure-Rust Runtime" width="100%" />
+</p>
+
+1. **Zero-Crate Pure-Rust Linguistic Core (`EngineRust/`):** Memory-safe pure-Rust static library (`libkeykey_engine.a`, `0` external Cargo crates) compiled Universal (`aarch64-apple-darwin` + `x86_64-apple-darwin`), using `macos_ffi.rs` backed exclusively by macOS inbox `libsqlite3.dylib`, POSIX `mmap`, and `CoreFoundation` (`CFStringNormalize` NFC & CP950/Big5-HKSCS).
+2. **Zero-Copy `KeyKeyLexicon.klm` (`"KKLM2026"` v2):** Read-only POSIX `mmap` with FNV-1a integrity verification and sub-millisecond cold start.
+3. **Strict Offline `InputMethodKit` Firewall:** `KeyKey.app/Contents/MacOS/KeyKey` links zero networking frameworks (`0` `URLSession`/`CFNetwork` symbols verified at build time). Manual HTTPS update checks with mandatory `CryptoKit.SHA256` verification against `SHA256SUMS.txt` live exclusively in the separate `KeyKeyPreferences.app`.
+
+---
+
+## Privacy and Clean-Room MIT Licensing
+
+- **100% Offline IME Process:** `KeyKey.app` contains zero networking code and opens zero sockets. Your keystrokes and personal phrases never leave your Mac.
+- **User-Initiated Update Checks Only:** `KeyKeyPreferences.app` makes zero startup or background network requests; it checks GitHub Releases strictly when you click **Check for Updates**, with a GitHub HTTPS redirect allowlist and mandatory `SHA256SUMS.txt` verification.
+- **Permissive 19-Artifact Corpus Firewall (`Tools/BuildDatabase.py`):** Uses strictly permissive plain-text datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `GPL`/`LGPL`/`CC-BY-SA`/`ODbL`/`NC`/`BSD-3-Clause`). Full attributions and pinned SHAs ship in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), inside the `.pkg` License screen, and inside **Preferences → About → View Notices…**.
+
+---
+
+## Building and Testing from Source
+
+### Prerequisites
+- macOS 13+ with **Xcode Command Line Tools** (`xcode-select --install`) and **Rust** (`aarch64-apple-darwin` + `x86_64-apple-darwin`).
+
+```bash
+# 0. Install Apple Silicon & Intel Rust targets
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+# 1. Full Universal build + Rust unit tests (74) + Offline/Path audits + Golden KeyKeyMacTests + .pkg/.dmg packaging
+./Tools/build-macos.sh --package
+
+# 2. Optional: also install & register in ~/Library/Input Methods/KeyKey.app for local testing
+./Tools/build-macos.sh --install-user --package
+
+# 3. Optional: signed & notarized distribution (for maintainers with Apple Developer ID certificates)
+APPLE_DEV_ID_APP="Developer ID Application: Your Name (TEAMID)" \
+APPLE_DEV_ID_INSTALLER="Developer ID Installer: Your Name (TEAMID)" \
+APPLE_NOTARY_PROFILE="keykey-notary-profile" \
+  ./Tools/build-macos.sh --package
+
+# 4. Optional: reproduce KeyKeyLexicon.klm from the 19 pinned upstream corpora (or pass --from-source-only offline)
+python3 Tools/BuildDatabase.py --cooker build/universal/KeyKeyDbCooker --repo-root . --output build/data/Databases/KeyKey.db
+```
+
+---
+
+## Support KeyKeyMac
+
+<p align="center">
+  <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>&nbsp;
+  <a href="https://github.com/keithligh/KeyKeyMac/releases"><img src="docs/assets/badge-watch-en.svg" alt="Updates: Watch Releases" height="24" /></a>&nbsp;
+  <a href="#our-story"><img src="docs/assets/badge-community-en.svg" alt="Heritage: Keep 我手寫我口 Alive" height="24" /></a>
+</p>
+
+If KeyKeyMac brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on macOS, please click **Star** at the top-right of this GitHub repository, check out the Windows 11 edition at [`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin), and explore [`keithligh/NewYale`](https://github.com/keithligh/NewYale) — the multi-habit Hong Kong Cantonese romanization scheme purpose-built for `KeyKeyWin` and `KeyKeyMac`.
+
+---
+
+## Author
+
+KeyKeyMac created by **Keith Li**, follow me on [LinkedIn](https://www.linkedin.com/in/keithlihk/) or [keithli.com](https://keithli.com).
+
+KeyKeyMac is shared openly under the MIT License in the hope that it serves users and fellow developers for the next 20+ years. You are warmly welcome to study, build upon, or fork this project. If you do, retaining the creator credit above alongside the MIT notice in [`LICENSE.txt`](LICENSE.txt) is very much appreciated.
+
+---
+
+## License
+
+**MIT License** (see [`LICENSE.txt`](LICENSE.txt)). All KeyKeyMac source code is MIT-licensed, and all cooked lexicon inputs use strictly permissive plain-text datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`; zero `BSD-3-Clause`); see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for complete upstream attributions and SHA-256 commit pins.
+
+<sub>KeyKeyMac is an independent clean-room open-source project and is not affiliated with, endorsed by, or sponsored by Yahoo.</sub>

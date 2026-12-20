@@ -829,17 +829,17 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             "docs/assets/prefs-appearance.png"
         ]
         let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-        let readmeEn = (try? String(contentsOf: repoRoot.appendingPathComponent("README.md"), encoding: .utf8)) ?? ""
-        let readmeZh = (try? String(contentsOf: repoRoot.appendingPathComponent("README.zh-HK.md"), encoding: .utf8)) ?? ""
+        let readmeZh = (try? String(contentsOf: repoRoot.appendingPathComponent("README.md"), encoding: .utf8)) ?? ""
+        let readmeEn = (try? String(contentsOf: repoRoot.appendingPathComponent("README.en.md"), encoding: .utf8)) ?? ""
         let allScreenshotsValid = requiredScreenshots.allSatisfy { rel in
             let url = repoRoot.appendingPathComponent(rel)
             guard let data = try? Data(contentsOf: url), data.count > 10_000, data.prefix(8) == pngSignature else {
                 return false
             }
-            return readmeEn.contains(rel) && readmeZh.contains(rel)
+            return readmeZh.contains(rel) && readmeEn.contains(rel)
         }
         expect(allScreenshotsValid,
-               "S12: All 6 production Retina README screenshots exist in docs/assets/ as valid PNGs and are embedded in both README.md and README.zh-HK.md")
+               "S12: All 6 production Retina README screenshots exist in docs/assets/ as valid PNGs and are embedded in both README.md and README.en.md")
 
         let prefsStoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesStore.swift"), encoding: .utf8)) ?? ""
         let prefsCoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsCore.swift"), encoding: .utf8)) ?? ""

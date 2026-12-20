@@ -305,7 +305,7 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   cp "$PKG_OUT" "$DMG_STAGE/"
   cp "$ROOT_DIR/Packaging/macOS/Uninstall KeyKeyMac.command" "$DMG_STAGE/"
   chmod 755 "$DMG_STAGE/Uninstall KeyKeyMac.command"
-  cp "$ROOT_DIR/README.md" "$ROOT_DIR/README.zh-HK.md" "$ROOT_DIR/LICENSE.txt" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$DMG_STAGE/"
+  cp "$ROOT_DIR/README.md" "$ROOT_DIR/README.en.md" "$ROOT_DIR/LICENSE.txt" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$DMG_STAGE/"
 
   for attempt in 1 2 3; do
     if hdiutil create -volname "KeyKeyMac ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT"; then

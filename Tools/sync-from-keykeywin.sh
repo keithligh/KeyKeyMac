@@ -329,7 +329,7 @@ version_files = [
     "Packaging/macOS/Resources/zh-Hant.lproj/Welcome.html",
     "docs/assets/badge-release.svg",
     "README.md",
-    "README.zh-HK.md",
+    "README.en.md",
 ]
 
 for rel in version_files:
