@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <sub>KeyKeyMac created by <strong>Keith Li</strong>, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a></sub>
+    <sub>KeyKeyMac created by <strong>Keith Li</strong>, follow me on <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> or <a href="https://keithli.com">keithli.com</a> &nbsp;·&nbsp; Windows 11 Edition: <a href="https://github.com/keithligh/KeyKeyWin"><strong>KeyKeyWin</strong></a> &nbsp;·&nbsp; Default Cantonese Scheme: <a href="https://github.com/keithligh/NewYale"><strong>NewYale (新耶魯)</strong></a></sub>
   </p>
 
   <p>
@@ -28,6 +28,7 @@
 
   <p>
     <a href="#download-and-install"><strong>Download &amp; Install</strong></a> &nbsp;·&nbsp;
+    <a href="#windows-edition-and-newyale-ecosystem"><strong>Windows &amp; NewYale</strong></a> &nbsp;·&nbsp;
     <a href="#our-story">Our Story</a> &nbsp;·&nbsp;
     <a href="#visual-tour">Visual Tour</a> &nbsp;·&nbsp;
     <a href="#input-methods-and-everyday-shortcuts">Input Methods</a> &nbsp;·&nbsp;
@@ -94,6 +95,15 @@ It is also built to **preserve the living art of 「我手寫我口」 (*writing
 
 - **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
 - **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `~/Library/Input Methods/KeyKey.app` (and any legacy `/Library/Input Methods/KeyKey.app`), forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
+
+---
+
+## Windows Edition and NewYale Ecosystem
+
+| Companion Repository | Platform / Role | Why It Pairs with KeyKeyMac |
+| :--- | :--- | :--- |
+| **[`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)** | **Windows 11 Native Edition** (`x64` &amp; `WOW64 x86` TSF + Direct2D) | Also use a Windows PC, or sharing KeyKey with friends and teammates on Windows? **[KeyKeyWin](https://github.com/keithligh/KeyKeyWin)** is the flagship Windows 11 sister edition sharing the exact same zero-crate pure-Rust engine, `"KKLM2026"` zero-copy lexicon, 10 built-in input methods, `.plist` preferences, and `SmartMandarinUserData.db` SQLite WAL user phrases — so your typing flow and custom phrases move seamlessly between Windows and macOS. |
+| **[`keithligh/NewYale`](https://github.com/keithligh/NewYale)** | **新耶魯 (`NewYale`) Cantonese Romanization &amp; `.cin`** (`27,050` characters + HKSCS) | **[NewYale](https://github.com/keithligh/NewYale)** was clean-room designed **specifically to be used with `KeyKeyWin` and `KeyKeyMac`** — powering both continuous **Smart Cantonese** (as its default romanization scheme) and the bundled **`NewYale.cin`** single-character mode with offline dynamic frequency learning. Type Cantonese naturally the way Hong Kongers actually spell — uniting **Cantonese Yale**, **HK ID-card &amp; street-sign English** (`gwaan` / `kwan` / `guan` → `關`), **Sidney Lau**, **EduHK**, **Guangdong**, and 1-hop spoken **`懶音`** without typing tone numbers `1–6`. |
 
 ---
 
@@ -244,7 +254,7 @@ python3 Tools/BuildDatabase.py --cooker build/universal/KeyKeyDbCooker --repo-ro
   <a href="#our-story"><img src="docs/assets/badge-community-en.svg" alt="Heritage: Keep 我手寫我口 Alive" height="24" /></a>
 </p>
 
-If KeyKeyMac brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on macOS, please click **Star** at the top-right of this GitHub repository, and check out the Windows 11 sister edition at [`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin).
+If KeyKeyMac brings back the crisp typing flow you loved in classic KeyKey, or helps you write natural Cantonese on macOS, please click **Star** at the top-right of this GitHub repository, check out the Windows 11 edition at [`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin), and explore [`keithligh/NewYale`](https://github.com/keithligh/NewYale) — the multi-habit Hong Kong Cantonese romanization scheme purpose-built for `KeyKeyWin` and `KeyKeyMac`.
 
 ---
 

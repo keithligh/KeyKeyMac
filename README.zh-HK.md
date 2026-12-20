@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <sub>KeyKeyMac 由 <strong>Keith Li</strong> 創作，歡迎於 <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> 或 <a href="https://keithli.com">keithli.com</a> 追蹤我</sub>
+    <sub>KeyKeyMac 由 <strong>Keith Li</strong> 創作，歡迎於 <a href="https://www.linkedin.com/in/keithlihk/">LinkedIn</a> 或 <a href="https://keithli.com">keithli.com</a> 追蹤我 &nbsp;·&nbsp; Windows 11 版本：<a href="https://github.com/keithligh/KeyKeyWin"><strong>KeyKeyWin</strong></a> &nbsp;·&nbsp; 專屬粵語方案：<a href="https://github.com/keithligh/NewYale"><strong>新耶魯 (NewYale)</strong></a></sub>
   </p>
 
   <p>
@@ -28,6 +28,7 @@
 
   <p>
     <a href="#下載及安裝"><strong>下載及安裝</strong></a> &nbsp;·&nbsp;
+    <a href="#windows-版本與新耶魯生態"><strong>Windows 與新耶魯</strong></a> &nbsp;·&nbsp;
     <a href="#初心與理念">初心與理念</a> &nbsp;·&nbsp;
     <a href="#介面與工具預覽">介面預覽</a> &nbsp;·&nbsp;
     <a href="#內建輸入法與常用快捷鍵">輸入法與快捷鍵</a> &nbsp;·&nbsp;
@@ -94,6 +95,15 @@
 
 - **應用程式內手動檢查更新：** 點按浮動語言列 `⚙`（或選單列輸入法選單）→ **檢查更新…**，或前往 **偏好設定 → 關於 → 立即檢查更新**。`KeyKeyPreferences.app` 僅於您主動點按時透過 HTTPS 查詢 GitHub Releases，並於開啟安裝包前嚴格驗證 `SHA256SUMS.txt`；升級完整保留 `~/Library/Application Support/KeyKey`。
 - **零殘留解除安裝：** 雙擊 `.dmg` 內的 **`Uninstall KeyKeyMac.command`**（或執行 `"./Packaging/macOS/Uninstall KeyKeyMac.command"`），即可自動停用並移除 `KeyKey.app` 與安裝收據，並預設安全保留 `~/Library/Application Support/KeyKey` 個人詞庫與自訂 `.cin` 表格（可於提示時選擇一併清除或加上 `--purge-user-data`）。
+
+---
+
+## Windows 版本與新耶魯生態
+
+| 姊妹開源專案 | 平台／定位 | 為何與 KeyKeyMac 完美配搭 |
+| :--- | :--- | :--- |
+| **[`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)** | **Windows 11 原生姊妹版**（`x64` 與 `WOW64 x86` TSF + Direct2D） | 同時使用 Windows 電腦，或想推薦給身邊的 Windows 親友與同事？**[`KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)** 是原生 Windows 11 旗艦姊妹版本，共用同一套零外部依賴純 Rust 核心、`"KKLM2026"` 零拷貝詞庫、10 種內建輸入法、`.plist` 偏好設定與 `SmartMandarinUserData.db` SQLite WAL 個人詞庫，在 Windows 與 macOS 之間無縫延續相同的打字手感與自訂詞彙。 |
+| **[`keithligh/NewYale`](https://github.com/keithligh/NewYale)** | **新耶魯（`NewYale`）香港粵語方案及 `.cin` 碼表**（收錄 `27,050` 漢字及 HKSCS） | **[`NewYale`（新耶魯）](https://github.com/keithligh/NewYale)** 是**專為配搭 `KeyKeyWin` 與 `KeyKeyMac` 而淨室研發**的多習慣香港粵語拼音方案，同時驅動連續整句**智慧粵語**（預設方案）及內建 **`NewYale.cin`** 單字碼表的離線動態詞頻學習。無須重新學過一套拼音，亦免打聲調數字 `1–6`，即可自然混用**耶魯拼音**、**香港身份證與街牌英文拼法**（`gwaan`／`kwan`／`guan` 皆可直出 `關`）、**劉錫祥**、**教院**、**廣東**及單步口語**懶音**。 |
 
 ---
 
@@ -238,7 +248,7 @@ APPLE_NOTARY_PROFILE="keykey-notary-profile" \
   <a href="#初心與理念"><img src="docs/assets/badge-community-zh.svg" alt="文化傳承: 守護粵語 我手寫我口" height="24" /></a>
 </p>
 
-如果 KeyKeyMac 讓你重拾經典 KeyKey 爽快順手的打字節奏，或幫助你在 macOS 更自在地書寫香港粵語，歡迎在 GitHub 右上角點按 **Star** 支持這個開源專案，亦歡迎瀏覽 Windows 11 姊妹版 [`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)。
+如果 KeyKeyMac 讓你重拾經典 KeyKey 爽快順手的打字節奏，或幫助你在 macOS 更自在地書寫香港粵語，歡迎在 GitHub 右上角點按 **Star** 支持這個開源專案，亦歡迎瀏覽 Windows 11 版本 [`keithligh/KeyKeyWin`](https://github.com/keithligh/KeyKeyWin)，以及專為 `KeyKeyWin` 與 `KeyKeyMac` 研發的多習慣香港粵語方案 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)。
 
 ---
 
