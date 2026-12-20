@@ -1,6 +1,101 @@
 import Foundation
 import AppKit
 import Carbon.HIToolbox
+import InputMethodKit
+
+// MARK: - Test IMKTextInput Client & NSEvent Helpers for End-to-End KeyKeyInputController Tests
+
+private final class TestIMKTextInputClient: NSObject, IMKTextInput {
+    var committed: String = ""
+    var markedText: String = ""
+    var setMarkedTextCallCount: Int = 0
+    var caretRect: NSRect = NSRect(x: 320, y: 420, width: 2, height: 18)
+
+    func insertText(_ string: Any!, replacementRange: NSRange) {
+        if let s = string as? String {
+            committed += s
+        } else if let a = string as? NSAttributedString {
+            committed += a.string
+        }
+        markedText = ""
+    }
+
+    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {
+        setMarkedTextCallCount += 1
+        if let s = string as? String {
+            markedText = s
+        } else if let a = string as? NSAttributedString {
+            markedText = a.string
+        } else {
+            markedText = ""
+        }
+    }
+
+    func selectedRange() -> NSRange { NSRange(location: (committed as NSString).length, length: 0) }
+    func markedRange() -> NSRange {
+        let len = (markedText as NSString).length
+        return len > 0 ? NSRange(location: (committed as NSString).length, length: len) : NSRange(location: NSNotFound, length: 0)
+    }
+    func attributedSubstring(from range: NSRange) -> NSAttributedString! { NSAttributedString(string: "") }
+    func length() -> Int { (committed as NSString).length }
+    func characterIndex(for point: NSPoint, tracking mappingMode: IMKLocationToOffsetMappingMode, inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { 0 }
+    func attributes(forCharacterIndex index: Int, lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
+        if let lineRect = lineRect {
+            lineRect.pointee = caretRect
+        }
+        return [:]
+    }
+    func validAttributesForMarkedText() -> [Any]! { [] }
+    func overrideKeyboard(withKeyboardNamed keyboardUniqueName: String!) {}
+    func selectMode(_ modeIdentifier: String!) {}
+    func supportsUnicode() -> Bool { true }
+    func bundleIdentifier() -> String! { "com.apple.TextEdit" }
+    func windowLevel() -> CGWindowLevel { CGWindowLevel(NSWindow.Level.normal.rawValue) }
+    func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
+    func uniqueClientIdentifierString() -> String! { "TestIMKTextInputClient" }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! { "" }
+    func firstRect(forCharacterRange aRange: NSRange, actualRange: NSRangePointer!) -> NSRect { caretRect }
+}
+
+private func makeFlagsChangedEvent(
+    keyCode: UInt16,
+    modifierFlags: NSEvent.ModifierFlags,
+    timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+) -> NSEvent {
+    return NSEvent.keyEvent(
+        with: .flagsChanged,
+        location: .zero,
+        modifierFlags: modifierFlags,
+        timestamp: timestamp,
+        windowNumber: 0,
+        context: nil,
+        characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false,
+        keyCode: keyCode
+    )!
+}
+
+private func makeKeyDownEvent(
+    keyCode: UInt16,
+    characters: String,
+    charactersIgnoringModifiers: String? = nil,
+    modifierFlags: NSEvent.ModifierFlags = [],
+    timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+) -> NSEvent {
+    return NSEvent.keyEvent(
+        with: .keyDown,
+        location: .zero,
+        modifierFlags: modifierFlags,
+        timestamp: timestamp,
+        windowNumber: 0,
+        context: nil,
+        characters: characters,
+        charactersIgnoringModifiers: charactersIgnoringModifiers ?? characters,
+        isARepeat: false,
+        keyCode: keyCode
+    )!
+}
 
 // MARK: - KeyKeyMac Golden Verification Suite (Ported from KeyKeyCoreTests.cpp Sections 1–34 + macOS Contracts)
 
@@ -772,7 +867,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1025", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1025 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1026", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1026 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -1148,6 +1243,301 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    "S12: All 4 License.rtf files encode dynamic System textColor (\\expandedcolortbl \\cname textColor;) so Installer.app NSTextView adapts cleanly to Light Mode, Dark Mode, and Print")
         } else {
             expect(false, "S12: build/LicenseGen binary exists at \(licenseGenBin)")
+        }
+    }
+
+    // 13. End-to-End KeyKeyInputController .flagsChanged & AssociatedPhrase (聯想字表) Lifecycle
+    do {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let prevDelegate = NSApp.delegate
+
+        let testApp = KeyKeyAppDelegate()
+        testApp.runtime = runtime
+        let idle = runtime.createSession()
+        idle.activate()
+        testApp.idleSession = idle
+        NSApp.delegate = testApp
+        defer {
+            testApp.hideAllPanels()
+            idle.deactivate()
+            NSApp.delegate = prevDelegate
+        }
+
+        let cantoPlistS13 = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "SmartCantonese")
+        let cDocS13 = KeyKeyPlistStore.load(path: cantoPlistS13)
+        cDocS13.setString("RomanizationScheme", "NewYale")
+        cDocS13.setBool("EnablePhonologicalAbbreviations", false)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlistS13, doc: cDocS13)
+        expect(runtime.setPrimaryInputMethod("SmartCantonese"), "S13: Switch to SmartCantonese for IMK controller AssociatedPhrase tests")
+        let genPlistS13 = KeyKeyPlistStore.pathForModule(userDir: tempUser)
+        let gDocS13 = KeyKeyPlistStore.load(path: genPlistS13)
+        gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
+
+        func commitMForAssociated(ctrl: KeyKeyInputController, client: TestIMKTextInputClient) {
+            client.committed = ""
+            client.markedText = ""
+            _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2E, characters: "m"), client: client)
+            if client.markedText == "唔" {
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkReturn, characters: "\r"), client: client)
+            } else if let idx = testApp.candidatePanel.currentCandidates.firstIndex(of: "唔"), idx < 10 {
+                let digitCodes: [UInt16] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19, 0x1D]
+                let digitStr = idx == 9 ? "0" : "\(idx + 1)"
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: digitCodes[idx], characters: digitStr), client: client)
+            } else {
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkReturn, characters: "\r"), client: client)
+            }
+        }
+
+        // 13a. Exact reported macOS bug under BOTH IgnoreShiftAsAlphanumericModeToggleKey = true AND false:
+        //      Pressing Shift while AssociatedPhrase panel is visible must NEVER hide candidatePanel,
+        //      Shift+1 commits #1 associated phrase ('該'), and releasing Shift preserves Chinese mode & any chained panel.
+        for ignoreShift in [true, false] {
+            gDocS13.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+            gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", ignoreShift)
+            gDocS13.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+            gDocS13.setBool("ShouldUseFloatingInputBuffer", false)
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            let client = TestIMKTextInputClient()
+            guard let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) else {
+                expect(false, "S13a(\(ignoreShift)): KeyKeyInputController initialized")
+                continue
+            }
+            ctrl.activateServer(client)
+            commitMForAssociated(ctrl: ctrl, client: client)
+            let expectedAssoc = ["該", "該晒", "係", "好"]
+            let panelShown = testApp.candidatePanel.isVisible
+                && testApp.candidatePanel.currentCandidates.first == "該"
+                && expectedAssoc.allSatisfy { testApp.candidatePanel.currentCandidates.contains($0) }
+            expect(client.committed == "唔" && panelShown,
+                   "S13a(ignoreShift=\(ignoreShift)): Committing '唔' shows AssociatedPhrase candidatePanel (visible=\(testApp.candidatePanel.isVisible), cands=\(testApp.candidatePanel.currentCandidates.prefix(4)))")
+
+            // Press Left Shift (.flagsChanged) before typing '1'
+            let shiftDownHandled = ctrl.handle(
+                makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift]),
+                client: client
+            )
+            expect(!shiftDownHandled
+                   && testApp.candidatePanel.isVisible
+                   && testApp.candidatePanel.currentCandidates.first == "該",
+                   "S13a(ignoreShift=\(ignoreShift)): Pressing Shift (.flagsChanged) keeps AssociatedPhrase candidatePanel visible (handled=\(shiftDownHandled), visible=\(testApp.candidatePanel.isVisible))")
+
+            // Press Shift+1 (.keyDown '!')
+            let pickHandled = ctrl.handle(
+                makeKeyDownEvent(keyCode: 0x12, characters: "!", charactersIgnoringModifiers: "1", modifierFlags: [.shift]),
+                client: client
+            )
+            expect(pickHandled && client.committed == "唔該",
+                   "S13a(ignoreShift=\(ignoreShift)): Shift+1 commits associated phrase '該' -> '唔該' (got '\(client.committed)')")
+
+            let chainedVisibleBeforeRelease = testApp.candidatePanel.isVisible
+            // Release Left Shift (.flagsChanged)
+            let shiftUpHandled = ctrl.handle(
+                makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: []),
+                client: client
+            )
+            expect(!shiftUpHandled
+                   && !(testApp.idleSession?.isAlphanumericMode() ?? true)
+                   && testApp.candidatePanel.isVisible == chainedVisibleBeforeRelease,
+                   "S13a(ignoreShift=\(ignoreShift)): Releasing Shift after Shift+1 stays in Chinese mode and does not hide chained panel (visible=\(testApp.candidatePanel.isVisible), expected=\(chainedVisibleBeforeRelease))")
+
+            ctrl.deactivateServer(client)
+            testApp.hideAllPanels()
+        }
+
+        // 13b. Standalone bare Shift tap (ignoreShiftToggle = false) while AssociatedPhrase is open:
+        //      toggles to English mode, hides candidatePanel, clears CandidateState::Associated,
+        //      and lets the next English 'a' keystroke pass straight through without hijacking.
+        do {
+            gDocS13.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+            gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", false)
+            gDocS13.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            let client = TestIMKTextInputClient()
+            if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                testApp.idleSession?.setAlphanumericMode(false)
+                ctrl.activateServer(client)
+                commitMForAssociated(ctrl: ctrl, client: client)
+                expect(testApp.candidatePanel.isVisible, "S13b: AssociatedPhrase visible before bare Shift tap")
+
+                let downHandled = ctrl.handle(
+                    makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift]),
+                    client: client
+                )
+                expect(!downHandled && testApp.candidatePanel.isVisible,
+                       "S13b: Shift down alone keeps AssociatedPhrase visible until release")
+
+                let upHandled = ctrl.handle(
+                    makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: []),
+                    client: client
+                )
+                expect(upHandled
+                       && (testApp.idleSession?.isAlphanumericMode() ?? false)
+                       && !testApp.candidatePanel.isVisible,
+                       "S13b: Standalone bare Shift tap toggles English mode and hides AssociatedPhrase panel")
+
+                let engHandled = ctrl.handle(makeKeyDownEvent(keyCode: 0x00, characters: "a"), client: client)
+                expect(!engHandled && !testApp.candidatePanel.isVisible,
+                       "S13b: First English keystroke 'a' after bare Shift tap passes straight through (no zombie AssociatedPhrase)")
+
+                ctrl.deactivateServer(client)
+                testApp.idleSession?.setAlphanumericMode(false)
+                testApp.hideAllPanels()
+            } else {
+                expect(false, "S13b: KeyKeyInputController initialized")
+            }
+
+            // Deterministic timestamped KeyKeySession check for bare Shift tap clearing isCandidateVisible
+            let s13 = runtime.createSession()
+            s13.activate()
+            s13.setAlphanumericMode(false)
+            let (_, mRes) = typeAsciiOV(s13, "m")
+            if mRes.composingText == "唔" {
+                _ = s13.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+            } else if let idx = mRes.candidates.firstIndex(of: "唔"), idx < 10 {
+                let selAscii: UInt32 = (idx == 9) ? UInt32(UInt8(ascii: "0")) : UInt32(UInt8(ascii: "1")) + UInt32(idx)
+                _ = s13.handleOVKey(keyCode: selAscii, modifiers: 0)
+            } else {
+                _ = s13.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+            }
+            expect(s13.isCandidateVisible && !s13.isComposing, "S13b: Session enters non-composing AssociatedPhrase state")
+            let sd = s13.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift], isFlagsChanged: true), now: 100.0)
+            expect(!sd.hasEngineOrUIEffects && s13.isCandidateVisible, "S13b: Shift-down snapshot has hasEngineOrUIEffects == false")
+            let su = s13.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], isFlagsChanged: true), now: 100.05)
+            expect(su.handled && su.stateChanged && s13.isAlphanumericMode() && !s13.isCandidateVisible,
+                   "S13b: Timestamped bare Shift tap (50ms) switches to English and clears isCandidateVisible")
+            s13.deactivate()
+        }
+
+        // 13c. Mid-composition bare modifier .flagsChanged (Shift, Control, Option) preserves inline markedText,
+        //      floatingInputBuffer, and candidatePanel without clearing or flicker.
+        for useFloating in [false, true] {
+            gDocS13.setArray("ActivatedAroundFilters", [])
+            gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", true)
+            gDocS13.setBool("ShouldUseFloatingInputBuffer", useFloating)
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            let client = TestIMKTextInputClient()
+            if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                testApp.idleSession?.setAlphanumericMode(false)
+                ctrl.activateServer(client)
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2D, characters: "n"), client: client)
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x0E, characters: "e"), client: client)
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x22, characters: "i"), client: client)
+
+                let beforeMarked = client.markedText
+                let beforeMarkCalls = client.setMarkedTextCallCount
+                let beforeCandVis = testApp.candidatePanel.isVisible
+                let beforeFloatVis = testApp.floatingInputBuffer.isVisible
+                expect(beforeCandVis && (useFloating ? beforeFloatVis : !beforeMarked.isEmpty),
+                       "S13c(floating=\(useFloating)): Mid-composition 'nei' shows active buffer and candidatePanel")
+
+                let modsToTest: [(UInt16, NSEvent.ModifierFlags)] = [
+                    (MacKeyTranslator.vkLeftShift, [.shift]),
+                    (MacKeyTranslator.vkLeftShift, []),
+                    (MacKeyTranslator.vkLeftControl, [.control]),
+                    (MacKeyTranslator.vkLeftControl, []),
+                    (MacKeyTranslator.vkLeftOption, [.option]),
+                    (MacKeyTranslator.vkLeftOption, [])
+                ]
+                var allUnchanged = true
+                for (kc, fl) in modsToTest {
+                    let h = ctrl.handle(makeFlagsChangedEvent(keyCode: kc, modifierFlags: fl), client: client)
+                    if h || client.markedText != beforeMarked
+                        || client.setMarkedTextCallCount != beforeMarkCalls
+                        || testApp.candidatePanel.isVisible != beforeCandVis
+                        || testApp.floatingInputBuffer.isVisible != beforeFloatVis {
+                        allUnchanged = false
+                    }
+                }
+                expect(allUnchanged,
+                       "S13c(floating=\(useFloating)): Bare Shift/Control/Option .flagsChanged mid-composition never clears markedText or hides candidatePanel/floatingInputBuffer")
+
+                _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkEscape, characters: "\u{1B}"), client: client)
+                ctrl.deactivateServer(client)
+                testApp.hideAllPanels()
+            } else {
+                expect(false, "S13c(floating=\(useFloating)): KeyKeyInputController initialized")
+            }
+        }
+
+        // 13d. 1-Stage pass-through .keyDown (⌘C, F1), Shift+Space, commitComposition, and global host-app mouse click
+        //      dismiss AssociatedPhrase cleanly without stranding candidatePanel or Rust CandidateState::Associated.
+        do {
+            gDocS13.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+            gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", true)
+            gDocS13.setBool("ShouldUseFloatingInputBuffer", false)
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            let client = TestIMKTextInputClient()
+            if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                testApp.idleSession?.setAlphanumericMode(false)
+                testApp.idleSession?.setFullWidthMode(false)
+                ctrl.activateServer(client)
+
+                // ⌘C pass-through dismisses AssociatedPhrase
+                commitMForAssociated(ctrl: ctrl, client: client)
+                expect(testApp.candidatePanel.isVisible, "S13d: AssociatedPhrase visible before ⌘C")
+                let cmdCHandled = ctrl.handle(
+                    makeKeyDownEvent(keyCode: 0x08, characters: "c", modifierFlags: [.command]),
+                    client: client
+                )
+                expect(!cmdCHandled && !testApp.candidatePanel.isVisible,
+                       "S13d: ⌘C passes through (handled=false) and dismisses AssociatedPhrase candidatePanel")
+
+                // F1 pass-through dismisses AssociatedPhrase
+                commitMForAssociated(ctrl: ctrl, client: client)
+                expect(testApp.candidatePanel.isVisible, "S13d: AssociatedPhrase visible before F1")
+                let f1Handled = ctrl.handle(
+                    makeKeyDownEvent(keyCode: 122, characters: ""),
+                    client: client
+                )
+                expect(!f1Handled && !testApp.candidatePanel.isVisible,
+                       "S13d: F1 passes through (handled=false) and dismisses AssociatedPhrase candidatePanel")
+
+                // Shift+Space while AssociatedPhrase is open toggles Full-Width and dismisses AssociatedPhrase
+                commitMForAssociated(ctrl: ctrl, client: client)
+                let shiftSpaceHandled = ctrl.handle(
+                    makeKeyDownEvent(keyCode: MacKeyTranslator.vkSpace, characters: " ", modifierFlags: [.shift]),
+                    client: client
+                )
+                expect(shiftSpaceHandled && (testApp.idleSession?.isFullWidthMode ?? false) && !testApp.candidatePanel.isVisible,
+                       "S13d: Shift+Space while AssociatedPhrase is open toggles Full-Width and dismisses candidatePanel")
+                _ = ctrl.handle(
+                    makeKeyDownEvent(keyCode: MacKeyTranslator.vkSpace, characters: " ", modifierFlags: [.shift]),
+                    client: client
+                )
+
+                // commitComposition dismisses non-composing AssociatedPhrase
+                commitMForAssociated(ctrl: ctrl, client: client)
+                expect(testApp.candidatePanel.isVisible, "S13d: AssociatedPhrase visible before commitComposition")
+                ctrl.commitComposition(client)
+                expect(!testApp.candidatePanel.isVisible,
+                       "S13d: commitComposition dismisses non-composing AssociatedPhrase candidatePanel")
+
+                // Global external mouse click dismisses non-composing AssociatedPhrase
+                commitMForAssociated(ctrl: ctrl, client: client)
+                expect(testApp.candidatePanel.isVisible, "S13d: AssociatedPhrase visible before global mouse click")
+                ctrl.cancelPendingShiftTapFromGlobalClick()
+                expect(!testApp.candidatePanel.isVisible,
+                       "S13d: Global external mouse click dismisses non-composing AssociatedPhrase candidatePanel")
+
+                ctrl.deactivateServer(client)
+                testApp.hideAllPanels()
+            } else {
+                expect(false, "S13d: KeyKeyInputController initialized")
+            }
+
+            // Restore test config
+            gDocS13.setArray("ActivatedAroundFilters", [])
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+            runtime.checkConfigStampsNow(signaled: true)
         }
     }
 

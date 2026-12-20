@@ -207,10 +207,16 @@ swiftc -O -sdk "$SDK_PATH" \
   -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
   "${SHARED_SRCS[@]}" \
   "$ROOT_DIR/MacOS/IME/ToolTipAndToastPanel.swift" \
+  "$ROOT_DIR/MacOS/IME/CandidatePanel.swift" \
+  "$ROOT_DIR/MacOS/IME/FloatingInputBufferPanel.swift" \
   "$ROOT_DIR/MacOS/IME/FloatingBarPanel.swift" \
+  "$ROOT_DIR/MacOS/IME/SymbolPanel.swift" \
+  "$ROOT_DIR/MacOS/IME/PunctuationKeyboardPanel.swift" \
+  "$ROOT_DIR/MacOS/IME/KeyKeyInputController.swift" \
+  "$ROOT_DIR/MacOS/IME/AppDelegate.swift" \
   "$ROOT_DIR/MacOS/Tests/KeyKeyMacTests.swift" \
   "$UNIV_DIR/libkeykey_engine.a" \
-  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework Carbon \
+  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework Carbon -framework InputMethodKit \
   -o "$UNIV_DIR/KeyKeyMacTests"
 
 "$UNIV_DIR/KeyKeyMacTests" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE"

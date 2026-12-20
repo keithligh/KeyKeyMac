@@ -8,6 +8,7 @@ public final class KeyKeyInputController: IMKInputController {
     private var session: KeyKeySession?
     private weak var currentClient: AnyObject?
     private var wasComposing: Bool = false
+    private var isApplyingSnapshot: Bool = false
     private var lastCaretRect: NSRect = NSRect(x: 300, y: 400, width: 2, height: 18)
 
     private var appDelegate: KeyKeyAppDelegate? {
@@ -50,8 +51,13 @@ public final class KeyKeyInputController: IMKInputController {
             } else if wasComposing {
                 clearMarkedText(client: sender)
             }
-        } else if wasComposing {
-            clearMarkedText(client: sender)
+        } else {
+            if let s = session, s.isCandidateVisible {
+                s.clearComposition()
+            }
+            if wasComposing {
+                clearMarkedText(client: sender)
+            }
         }
         wasComposing = false
         syncStateToIdleSession()
@@ -68,6 +74,7 @@ public final class KeyKeyInputController: IMKInputController {
     }
 
     public override func commitComposition(_ sender: Any!) {
+        if isApplyingSnapshot { return }
         currentClient = sender as AnyObject?
         guard let s = session else { return }
         if s.isComposing || wasComposing {
@@ -80,6 +87,9 @@ public final class KeyKeyInputController: IMKInputController {
             wasComposing = false
             appDelegate?.candidatePanel.hide()
             appDelegate?.floatingInputBuffer.hide()
+        } else if s.isCandidateVisible {
+            s.clearComposition()
+            appDelegate?.candidatePanel.hide()
         }
     }
 
@@ -128,12 +138,19 @@ public final class KeyKeyInputController: IMKInputController {
             return true
         }
 
-        applySnapshot(snap, client: sender)
+        if snap.hasEngineOrUIEffects {
+            applySnapshot(snap, client: sender)
+        }
         return snap.handled
     }
 
     public func cancelPendingShiftTapFromGlobalClick() {
-        session?.cancelPendingShiftTap()
+        guard let s = session else { return }
+        s.cancelPendingShiftTap()
+        if !s.isComposing && s.isCandidateVisible {
+            s.clearComposition()
+            appDelegate?.candidatePanel.hide()
+        }
     }
 
     public func handleConfigReloadNotification() {
@@ -227,6 +244,8 @@ public final class KeyKeyInputController: IMKInputController {
 
     private func applySnapshot(_ snap: KeyKeyStepSnapshot, client sender: Any?) {
         guard let s = session, let app = appDelegate else { return }
+        isApplyingSnapshot = true
+        defer { isApplyingSnapshot = false }
         let appearance = s.runtime.appearanceSettings
 
         if !snap.committedText.isEmpty {

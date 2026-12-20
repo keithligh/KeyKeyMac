@@ -39,6 +39,7 @@ public final class KeyKeyFloatingInputBufferController {
     private var panel: NSPanel?
     private var view: FloatingBufferView?
     internal var hostPanel: NSPanel? { panel }
+    public var isVisible: Bool { panel?.isVisible ?? false }
 
     public init() {}
 

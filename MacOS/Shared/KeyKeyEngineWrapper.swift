@@ -539,6 +539,16 @@ public final class KeyKeySession {
         return KeyKeyStepSnapshot.decode(kk_session_snapshot(s, rt, handled ? 1 : 0))
     }
 
+    private func dismissAssociatedIfAnyLocked() -> KeyKeyStepSnapshot? {
+        guard let s = rawSession, let rt = runtime.rawRuntime else { return nil }
+        let dismissed = kk_session_dismiss_associated_if_any(s, rt)
+        if dismissed.ptr != nil && dismissed.len > 0 {
+            return KeyKeyStepSnapshot.decode(dismissed)
+        }
+        kk_bytes_free(dismissed)
+        return nil
+    }
+
     public func snapshotState() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
@@ -553,7 +563,7 @@ public final class KeyKeySession {
             return res
         }
         shiftTapPending = false
-        if isComposing {
+        if isComposing || isCandidateVisible {
             let residue = flushResidueTextAndClear()
             if !residue.isEmpty { res.committedText = residue }
         }
@@ -580,6 +590,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         shiftTapPending = false
+        _ = dismissAssociatedIfAnyLocked()
         var res = populateSnapshotLocked(handled: true)
         fullWidthMode.toggle()
         res.handled = true
@@ -617,7 +628,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
         shiftTapPending = false
-        if isComposing {
+        if isComposing || isCandidateVisible {
             let residue = flushResidueTextAndClear()
             if !residue.isEmpty { res.committedText = residue }
         }
@@ -636,7 +647,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
         shiftTapPending = false
-        if isComposing {
+        if isComposing || isCandidateVisible {
             let residue = flushResidueTextAndClear()
             if !residue.isEmpty { res.committedText = residue }
         }
@@ -745,13 +756,13 @@ public final class KeyKeySession {
         shiftTapPending = false
 
         // Always pass through macOS Command shortcuts (⌘C, ⌘V, ⌘Space, etc.)
-        if cmdDown { return res }
+        if cmdDown { return dismissAssociatedIfAnyLocked() ?? res }
 
         let composingOrCand = isComposing || isCandidateVisible
 
         // Shift+Space: Full-width / Half-width toggle (consumed no-op mid-composition)
         if input.keyCode == MacKeyTranslator.vkSpace && shiftDown && !ctrlDown && !optDown {
-            if composingOrCand {
+            if isComposing {
                 res = populateSnapshotLocked(handled: true)
                 res.handled = true
                 res.stateChanged = false
@@ -772,7 +783,7 @@ public final class KeyKeySession {
 
         // Ctrl+\ : cycle input method
         if input.keyCode == MacKeyTranslator.vkBackslash && ctrlDown && !optDown {
-            if !cfg.toggleInputMethodWithCtrlBackslash { return res }
+            if !cfg.toggleInputMethodWithCtrlBackslash { return dismissAssociatedIfAnyLocked() ?? res }
             if testOnly { res.handled = true; return res }
             return cycleInputMethodWithToast()
         }
@@ -856,7 +867,7 @@ public final class KeyKeySession {
             input: input,
             capsLockAlphanumeric: cfg.capsLockAlphanumeric
         ) else {
-            return res
+            return dismissAssociatedIfAnyLocked() ?? res
         }
 
         let wantsChineseFullWidthFallback = fullWidthMode && !ctrlDown && !optDown &&
@@ -868,12 +879,7 @@ public final class KeyKeySession {
                 res.handled = true
                 return res
             }
-            let dismissed = kk_session_dismiss_associated_if_any(s, rt)
-            if dismissed.ptr != nil && dismissed.len > 0 {
-                return KeyKeyStepSnapshot.decode(dismissed)
-            }
-            kk_bytes_free(dismissed)
-            return res
+            return dismissAssociatedIfAnyLocked() ?? res
         }
 
         res = handleOVKey(keyCode: translated.ovKeyCode, modifiers: translated.ovModifiers)

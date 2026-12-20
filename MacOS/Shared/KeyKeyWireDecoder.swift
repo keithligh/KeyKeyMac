@@ -182,6 +182,21 @@ public struct KeyKeyStepSnapshot: Equatable {
     public var openSymbolWindow: Bool = false
     public var openPunctuationKeyboard: Bool = false
 
+    /// Returns true when a step produced an engine state transition, text commit, or UI directive
+    /// requiring `KeyKeyInputController.applySnapshot` (matching Windows TSF `TextService.cpp`
+    /// `applyStepResult` gating so unhandled no-op `.flagsChanged` or pass-through keys never
+    /// wipe active `markedText`, `floatingInputBuffer`, or `candidatePanel` state).
+    public var hasEngineOrUIEffects: Bool {
+        return handled
+            || stateChanged
+            || !committedText.isEmpty
+            || !toolTipText.isEmpty
+            || !statusToastBody.isEmpty
+            || beep
+            || openSymbolWindow
+            || openPunctuationKeyboard
+    }
+
     public init() {}
 
     public static func decode(_ raw: KkBytes) -> KeyKeyStepSnapshot {
