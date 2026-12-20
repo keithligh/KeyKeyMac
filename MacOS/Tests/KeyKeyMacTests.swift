@@ -60,7 +60,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.17-win11-2026", "S2: Lexicon version == 1.0.17-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.18-win11-2026", "S2: Lexicon version == 1.0.18-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -239,6 +239,36 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         gDocS4.setArray("ActivatedAroundFilters", [])
         try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4)
         runtime.checkConfigStampsNow(signaled: true)
+
+        // v1.0.18: Everyday Hong Kong Cantonese colloquial phrases (`係咁`, `係囉`, `睇吓`, `靚湯`, `冇辦法`)
+        // under default EnablePhonologicalAbbreviations=false across both NewYale and Jyutping
+        for scheme in ["NewYale", "Jyutping"] {
+            cDoc.setString("RomanizationScheme", scheme)
+            cDoc.setBool("EnablePhonologicalAbbreviations", false)
+            try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            let (_, haigRes) = typeAsciiOV(session, "haig")
+            expect(haigRes.candidates.contains("係咁"),
+                   "S4: v1.0.18 SmartCantonese (\(scheme), abbrev=false) 'haig' surfaces '係咁' on Page 1 (got \(haigRes.candidates.prefix(6)))")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+            let (_, haigamRes) = typeAsciiOV(session, "haigam")
+            expect(haigamRes.composingText == "係咁" || haigamRes.candidates.contains("係咁"),
+                   "S4: v1.0.18 SmartCantonese (\(scheme), abbrev=false) 'haigam' surfaces '係咁' on Page 1 (got '\(haigamRes.composingText)', \(haigamRes.candidates.prefix(6)))")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        }
+        cDoc.setString("RomanizationScheme", "NewYale")
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        for (code, expectedPhrase) in [("hailo", "係囉"), ("taihaa", "睇吓"), ("lengtong", "靚湯"), ("moubaanfaat", "冇辦法")] {
+            let (_, phraseRes) = typeAsciiOV(session, code)
+            expect(phraseRes.composingText == expectedPhrase || phraseRes.candidates.contains(expectedPhrase),
+                   "S4: v1.0.18 SmartCantonese (NewYale) '\(code)' surfaces '\(expectedPhrase)' on Page 1 (got '\(phraseRes.composingText)')")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        }
+
         session.deactivate()
     }
 
@@ -315,6 +345,31 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         runtime.checkConfigStampsNow(signaled: true)
         let (cj3Commit, _) = typeAsciiOV(session, "a,")
         expect(cj3Commit == "日,", "S7: Cangjie 3 buffered 'a,' with half-width override commits '日,' (got '\(cj3Commit)')")
+
+        // v1.0.18: Authentic OVIMGeneric Ctrl+punctuation behavior across Generic-cj-cin and Generic-NewYale-cin:
+        // Idle Ctrl+, and Ctrl+Shift+/ (Ctrl+?) pass through (handled==false); buffered Ctrl+, beeps and preserves composing buffer.
+        let ctrlComma = MacKeyInput(keyCode: MacKeyTranslator.vkComma, characters: ",", modifierFlags: [.control])
+        let ctrlQuestion = MacKeyInput(keyCode: 0x2C, characters: "?", modifierFlags: [.control, .shift])
+        for (modId, prefixChar) in [("Generic-cj-cin", "a"), ("Generic-NewYale-cin", "h")] {
+            expect(runtime.setPrimaryInputMethod(modId), "S7: v1.0.18 switch to \(modId) for Ctrl+punctuation passthrough audit")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+            expect(!session.testMacKey(ctrlComma) && !session.handleMacKey(ctrlComma).handled,
+                   "S7: v1.0.18 \(modId) idle Ctrl+, passes through to host editor (test==handle==false)")
+            expect(!session.testMacKey(ctrlQuestion) && !session.handleMacKey(ctrlQuestion).handled,
+                   "S7: v1.0.18 \(modId) idle Ctrl+Shift+/ (Ctrl+?) passes through to host editor (test==handle==false)")
+
+            _ = typeAsciiOV(session, prefixChar)
+            let preBuf = session.snapshotState()
+            let bufCtrlComma = session.handleMacKey(ctrlComma)
+            expect(!preBuf.composingText.isEmpty
+                   && bufCtrlComma.handled
+                   && bufCtrlComma.beep
+                   && bufCtrlComma.committedText.isEmpty
+                   && !bufCtrlComma.composingText.isEmpty,
+                   "S7: v1.0.18 \(modId) buffered Ctrl+, returns handled==true, beep==true, and preserves composing buffer ('\(bufCtrlComma.composingText)')")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        }
         session.deactivate()
     }
 
@@ -513,7 +568,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1023", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1023 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1024", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1024 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
