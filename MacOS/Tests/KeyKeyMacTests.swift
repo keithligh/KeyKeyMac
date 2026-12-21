@@ -155,7 +155,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.19-win11-2026", "S2: Lexicon version == 1.0.19-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.21-win11-2026", "S2: Lexicon version == 1.0.21-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -669,6 +669,209 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         try? KeyKeyPlistStore.saveAtomic(path: sim5Plist, doc: sim5Doc)
         runtime.checkConfigStampsNow(signaled: true)
 
+        // 3. v1.0.20 / v1.0.21: Structural `.cin` punctuation radicals (`[]-=`\;',./`) under partial `%keyname`,
+        //    `UseOverrideTable = "Punctuations-cj-halfwidth-cin"`, and `OneKeyTriggerKey = "`"`, plus Cangjie 3/5 non-regression.
+        do {
+            let synthCinSrc = """
+            %ename SynthPunctPartial
+            %cname 符號字根部分
+            %selkey !@#$%^&*()
+            %keyname begin
+            a 人
+            o 口
+            0 十
+            9 九
+            %keyname end
+            %chardef begin
+            [ 寸
+            [ 的
+            [n Π
+            ]e Σ
+            a- 侕
+            a- 倆
+            =l 乜
+            `5 主
+            9` 丸
+            o;t 㗎
+            ,' ‘
+            .1. ÷
+            /.. 妳
+            0\\ 丈
+            %chardef end
+            """
+            let tmpCinPath = URL(fileURLWithPath: tempUser).appendingPathComponent("synthpartial.cin").path
+            try? synthCinSrc.write(toFile: tmpCinPath, atomically: true, encoding: .utf8)
+
+            let installRes = KeyKeyCinHelper.installCinHeadless(userDir: tempUser, sourcePath: tmpCinPath)
+            let synthModuleId: String
+            switch installRes {
+            case .success(let info):
+                synthModuleId = info.moduleId
+                expect(info.moduleId == "Generic-synthpartial-cin",
+                       "S7: v1.0.20 installCinHeadless accepts partial-%keyname punctuation-radical .cin (\(info.moduleId))")
+            case .failure(let err):
+                synthModuleId = "Generic-synthpartial-cin"
+                expect(false, "S7: v1.0.20 installCinHeadless failed: \(err.message)")
+            }
+
+            let genPlistS7 = KeyKeyPlistStore.pathForModule(userDir: tempUser)
+            let gDocS7 = KeyKeyPlistStore.load(path: genPlistS7)
+            gDocS7.setString("OneKeyTriggerKey", "`")
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS7, doc: gDocS7)
+
+            let synthPlist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: synthModuleId)
+            let synthDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: synthModuleId)
+            synthDoc.setString("UseOverrideTable", "Punctuations-cj-halfwidth-cin")
+            synthDoc.setBool("ComposeWhileTyping", false)
+            try? KeyKeyPlistStore.saveAtomic(path: synthPlist, doc: synthDoc)
+            runtime.checkConfigStampsNow(signaled: true)
+            expect(runtime.setPrimaryInputMethod(synthModuleId),
+                   "S7: v1.0.20 switch to custom partial-%keyname punctuation-radical module \(synthModuleId)")
+
+            let asciiToMacKey: [Character: (UInt16, NSEvent.ModifierFlags)] = [
+                "[": (0x21, []), "]": (0x1E, []), "-": (0x1B, []), "=": (0x18, []),
+                "`": (0x32, []), "\\": (0x2A, []), ";": (0x29, []), "'": (0x27, []),
+                ",": (0x2B, []), ".": (0x2F, []), "/": (0x2C, []),
+                "a": (0x00, []), "e": (0x0E, []), "l": (0x25, []), "n": (0x2D, []),
+                "o": (0x1F, []), "t": (0x11, []),
+                "0": (0x1D, []), "1": (0x12, []), "5": (0x17, []), "9": (0x19, []),
+                "@": (0x13, [.shift]), ":": (0x29, [.shift])
+            ]
+            func sendMacChar(_ ch: Character) -> (bijectionOk: Bool, snap: KeyKeyStepSnapshot) {
+                guard let (kc, mods) = asciiToMacKey[ch] else {
+                    return (false, KeyKeyStepSnapshot())
+                }
+                let ev = MacKeyInput(keyCode: kc, characters: String(ch), modifierFlags: mods)
+                let probed = session.testMacKey(ev)
+                let snap = session.handleMacKey(ev)
+                return (probed == snap.handled, snap)
+            }
+            func sendMacSpace() -> (bijectionOk: Bool, snap: KeyKeyStepSnapshot) {
+                let ev = MacKeyInput(keyCode: MacKeyTranslator.vkSpace, characters: " ")
+                let probed = session.testMacKey(ev)
+                let snap = session.handleMacKey(ev)
+                return (probed == snap.handled, snap)
+            }
+
+            let radicalCases: [(String, String)] = [
+                ("[n", "Π"), ("]e", "Σ"), ("a-", "侕"), ("=l", "乜"),
+                ("`5", "主"), ("9`", "丸"), ("o;t", "㗎"), (",'", "‘"),
+                (".1.", "÷"), ("/..", "妳"), ("0\\", "丈")
+            ]
+            var allRadicalsOk = true
+            var failedRadicalDetail = ""
+            for (seq, expectedChar) in radicalCases {
+                _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                var last = KeyKeyStepSnapshot()
+                var committed = ""
+                for ch in seq {
+                    let (ok, s) = sendMacChar(ch)
+                    if !ok || !s.handled {
+                        allRadicalsOk = false
+                        failedRadicalDetail = "seq='\(seq)' ch='\(ch)' ok=\(ok) handled=\(s.handled)"
+                        break
+                    }
+                    committed += s.committedText
+                    last = s
+                }
+                if committed.isEmpty {
+                    let (spOk, spSnap) = sendMacSpace()
+                    if !spOk || !spSnap.handled {
+                        allRadicalsOk = false
+                        failedRadicalDetail = "seq='\(seq)' space ok=\(spOk) handled=\(spSnap.handled)"
+                        break
+                    }
+                    committed += spSnap.committedText
+                    last = spSnap
+                    if committed.isEmpty && last.candidateVisible && last.candidates.first == expectedChar {
+                        let pick1 = session.handleMacKey(MacKeyInput(keyCode: 0x12, characters: "!", modifierFlags: [.shift]))
+                        committed += pick1.committedText
+                    }
+                }
+                if committed != expectedChar {
+                    allRadicalsOk = false
+                    failedRadicalDetail = "seq='\(seq)' expected='\(expectedChar)' got='\(committed)'"
+                    break
+                }
+            }
+            expect(allRadicalsOk,
+                   "S7: v1.0.20 partial-%keyname custom .cin composes all 11 structural punctuation radicals cleanly under half-width override & OneKey '`' (\(failedRadicalDetail.isEmpty ? "11/11 ok" : failedRadicalDetail))")
+
+            // `%selkey !@#$%^&*()` candidate selection via `@` (`Shift+2`) on `a-` -> `["侕", "倆"]`
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            _ = sendMacChar("a")
+            _ = sendMacChar("-")
+            let (_, openA) = sendMacSpace()
+            let (atBijection, pickAt) = sendMacChar("@")
+            expect(openA.candidateVisible
+                   && openA.candidates == ["侕", "倆"]
+                   && openA.selectionKeys.prefix(2) == ["!", "@"]
+                   && atBijection
+                   && pickAt.handled
+                   && pickAt.committedText == "倆",
+                   "S7: v1.0.20 custom .cin selects #2 candidate '倆' via Shift+2 ('@') (got '\(pickAt.committedText)')")
+
+            // Non-radical `:` still obeys `Punctuations-cj-halfwidth-cin`
+            let (colonOk, colonSnap) = sendMacChar(":")
+            expect(colonOk && colonSnap.handled && colonSnap.committedText == ":",
+                   "S7: v1.0.20 non-radical ':' still obeys half-width override (got '\(colonSnap.committedText)')")
+
+            // ComposeWhileTyping = true under half-width override: `[` opens live `[寸, 的]`, `@` picks `的`; `[` + `n` + Space -> `Π`
+            synthDoc.setBool("ComposeWhileTyping", true)
+            try? KeyKeyPlistStore.saveAtomic(path: synthPlist, doc: synthDoc)
+            runtime.checkConfigStampsNow(signaled: true)
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            let (liveOpenOk, liveOpen) = sendMacChar("[")
+            let (livePickOk, livePick) = sendMacChar("@")
+            expect(liveOpenOk && liveOpen.candidateVisible && liveOpen.candidates == ["寸", "的"]
+                   && livePickOk && livePick.committedText == "的",
+                   "S7: v1.0.20 ComposeWhileTyping=true '[' opens live [寸, 的] and '@' selects '的' (got '\(livePick.committedText)')")
+            _ = sendMacChar("[")
+            let (_, liveExt) = sendMacChar("n")
+            let (_, liveCommit) = sendMacSpace()
+            expect(liveExt.candidateVisible && liveExt.candidates == ["Π"] && liveCommit.committedText == "Π",
+                   "S7: v1.0.20 ComposeWhileTyping=true '[' + 'n' + Space commits 'Π' (got '\(liveCommit.committedText)')")
+
+            // Non-regression: OneKeyTriggerKey = "`" still triggers OneKey on SmartCantonese & Cangjie 5
+            for nonBacktickIM in ["SmartCantonese", "Generic-cj5-hk-cin"] {
+                expect(runtime.setPrimaryInputMethod(nonBacktickIM), "S7: v1.0.20 switch to \(nonBacktickIM) for OneKey non-regression")
+                _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                let (btOk, btSnap) = sendMacChar("`")
+                expect(btOk && btSnap.handled && btSnap.composingText == "`",
+                       "S7: v1.0.20 OneKeyTriggerKey '`' still opens OneKey on \(nonBacktickIM) (got '\(btSnap.composingText)')")
+                _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            }
+
+            // Clean up temporary custom .cin & OneKeyTriggerKey
+            _ = KeyKeyCinHelper.removeInstalledCin(userDir: tempUser, moduleId: synthModuleId)
+            try? fm.removeItem(atPath: tmpCinPath)
+            gDocS7.setString("OneKeyTriggerKey", "")
+            try? KeyKeyPlistStore.saveAtomic(path: genPlistS7, doc: gDocS7)
+            runtime.checkConfigStampsNow(signaled: true)
+
+            // Non-regression: Cangjie 3 & Cangjie 5 under `Punctuations-cj-halfwidth-cin` keep idle `,` -> `,` and buffered `a,` -> `日,`
+            for cjMod in ["Generic-cj-cin", "Generic-cj5-hk-cin"] {
+                let pPath = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: cjMod)
+                let pDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: cjMod)
+                pDoc.setString("UseOverrideTable", "Punctuations-cj-halfwidth-cin")
+                try? KeyKeyPlistStore.saveAtomic(path: pPath, doc: pDoc)
+                runtime.checkConfigStampsNow(signaled: true)
+                expect(runtime.setPrimaryInputMethod(cjMod), "S7: v1.0.20 switch to \(cjMod) for Cangjie override non-regression")
+                _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                let idleCommaEv = MacKeyInput(keyCode: MacKeyTranslator.vkComma, characters: ",")
+                let idleComma = session.handleMacKey(idleCommaEv)
+                _ = session.handleMacKey(MacKeyInput(keyCode: 0x00, characters: "a"))
+                let bufComma = session.handleMacKey(idleCommaEv)
+                expect(idleComma.handled && idleComma.committedText == ","
+                       && bufComma.handled && bufComma.committedText == "日," && !bufComma.beep,
+                       "S7: v1.0.20 \(cjMod) half-width override keeps idle ',' -> ',' and buffered 'a,' -> '日,' (got idle='\(idleComma.committedText)', buf='\(bufComma.committedText)')")
+            }
+            cj5Doc.setString("UseOverrideTable", "")
+            try? KeyKeyPlistStore.saveAtomic(path: cj5Plist, doc: cj5Doc)
+            runtime.checkConfigStampsNow(signaled: true)
+        }
+
         session.deactivate()
     }
 
@@ -867,7 +1070,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1026", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1026 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1027", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1027 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
