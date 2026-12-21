@@ -28,9 +28,9 @@ private final class CandidateContentView: NSView {
         NSFont.systemFont(ofSize: CGFloat(max(11, min(22, appearanceSettings.candidateFontSize - 1))), weight: .medium)
     }
 
-    private func labelForIndex(_ idx: Int) -> String {
+    fileprivate func labelForIndex(_ idx: Int) -> String {
         if idx < snapshot.selectionKeys.count {
-            return String(snapshot.selectionKeys[idx])
+            return KeyKeyCandidatePanelController.formatSelectionKeyLabel(snapshot.selectionKeys[idx])
         }
         return idx < 9 ? "\(idx + 1)" : "0"
     }
@@ -193,11 +193,34 @@ private final class CandidateContentView: NSView {
 }
 
 public final class KeyKeyCandidatePanelController {
+    /// Matches upstream KeyKeyWin `FormatSelectionKeyLabel` (`CandidateWindow.cpp`):
+    /// renders Shift+1..9 Associated Phrase / shifted `.cin` selection keys as `⇧1`–`⇧9`
+    /// and leading-space selection keys as `␣`.
+    public static func formatSelectionKeyLabel(_ keyCh: Character) -> String {
+        switch keyCh {
+        case "!": return "\u{21E7}1"
+        case "@": return "\u{21E7}2"
+        case "#": return "\u{21E7}3"
+        case "$": return "\u{21E7}4"
+        case "%": return "\u{21E7}5"
+        case "^": return "\u{21E7}6"
+        case "&": return "\u{21E7}7"
+        case "*": return "\u{21E7}8"
+        case "(": return "\u{21E7}9"
+        case " ": return "\u{2423}"
+        default:  return String(keyCh)
+        }
+    }
+
     private var panel: NSPanel?
     private var contentView: CandidateContentView?
     internal var hostPanel: NSPanel? { panel }
     public var isVisible: Bool { panel?.isVisible ?? false }
     public var currentCandidates: [String] { contentView?.snapshot.candidates ?? [] }
+    public var currentDisplayedKeyLabels: [String] {
+        guard isVisible, let view = contentView, view.snapshot.candidateVisible else { return [] }
+        return (0..<view.snapshot.candidates.count).map { view.labelForIndex($0) }
+    }
 
     public var onSelectPageIndex: ((Int) -> Void)?
     public var onChangePage: ((Bool) -> Void)?

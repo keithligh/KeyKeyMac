@@ -58,7 +58,7 @@ public final class KeyKeyPlistDocument {
     }
 }
 
-public final class KeyKeyCannedCategory: Equatable {
+public struct KeyKeyCannedCategory: Equatable {
     public var name: String
     public var isButtonList: Bool
     public var items: [String]

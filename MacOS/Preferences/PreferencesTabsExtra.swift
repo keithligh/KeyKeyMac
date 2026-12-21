@@ -4,12 +4,13 @@ import AppKit
 // MARK: - Helper Candidate Color Picker Row (Presets + Native NSColorPanel ColorPicker + Direct Hex/Legacy Input)
 
 struct CandidateColorPickerRow: View {
-    @ObservedObject var store: PreferencesStore
+    let store: PreferencesStore
     let label: String
-    @Binding var selection: String
+    let keyPath: ReferenceWritableKeyPath<PreferencesStore, String>
     let fallbackColor: NSColor
 
     var body: some View {
+        let selection = store[keyPath: keyPath]
         let presets = KeyKeyLocalization.candidateColorPresets(lang: store.uiLang)
         let normalized = KeyKeyThemePalette.normalizeStoredCandidateColor(selection)
         let matchedPresetKey = presets.first(where: {
@@ -26,9 +27,10 @@ struct CandidateColorPickerRow: View {
             Picker(label, selection: Binding(
                 get: { pickerSelection },
                 set: { newVal in
-                    if newVal != "__custom_active__", selection != newVal {
-                        selection = newVal
-                        store.markDirty()
+                    guard newVal != "__custom_active__", store[keyPath: keyPath] != newVal else { return }
+                    store.deferViewAction { st in
+                        st[keyPath: keyPath] = newVal
+                        st.markDirty()
                     }
                 }
             )) {
@@ -45,9 +47,11 @@ struct CandidateColorPickerRow: View {
                 selection: Binding<Color>(
                     get: { Color(nsColor: parsedColor ?? fallbackColor) },
                     set: { newColor in
-                        if let hex = KeyKeyThemePalette.formatHexColor(NSColor(newColor)), selection != hex {
-                            selection = hex
-                            store.markDirty()
+                        guard let hex = KeyKeyThemePalette.formatHexColor(NSColor(newColor)),
+                              store[keyPath: keyPath] != hex else { return }
+                        store.deferViewAction { st in
+                            st[keyPath: keyPath] = hex
+                            st.markDirty()
                         }
                     }
                 ),
@@ -57,10 +61,7 @@ struct CandidateColorPickerRow: View {
 
             TextField(
                 store.t("預設", "默认", "Auto"),
-                text: Binding(
-                    get: { selection },
-                    set: { selection = $0; store.markDirty() }
-                )
+                text: store.textFieldBinding(keyPath)
             )
             .frame(width: 96)
         }
@@ -88,19 +89,13 @@ struct AppearanceTabView: View {
             VStack(alignment: .leading, spacing: 14) {
                 GroupBox(store.t("候選字視窗與主題", "候选字窗口与主题", "Candidate Window & Theme")) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker(store.t("排列方向：", "排列方向：", "Orientation:"), selection: Binding(
-                            get: { store.horizontalCandidatePanel },
-                            set: { store.horizontalCandidatePanel = $0; store.markDirty() }
-                        )) {
+                        Picker(store.t("排列方向：", "排列方向：", "Orientation:"), selection: store.deferredBinding(\.horizontalCandidatePanel)) {
                             Text(store.t("直式候選窗 (經典 KeyKey)", "竖式候选窗 (经典 KeyKey)", "Vertical (Classic KeyKey)")).tag(false)
                             Text(store.t("橫式候選窗 (現代 macOS)", "横式候选窗 (现代 macOS)", "Horizontal (Modern macOS)")).tag(true)
                         }
                         .pickerStyle(.segmented)
 
-                        Picker(store.t("佈景主題：", "主题模式：", "Theme Mode:"), selection: Binding(
-                            get: { store.themeMode },
-                            set: { store.themeMode = $0; store.markDirty() }
-                        )) {
+                        Picker(store.t("佈景主題：", "主题模式：", "Theme Mode:"), selection: store.deferredBinding(\.themeMode)) {
                             Text(store.t("跟隨 macOS 系統主題", "跟随 macOS 系统主题", "Follow macOS System Theme")).tag("Auto")
                             Text(store.t("淺色主題 (Light)", "浅色主题 (Light)", "Light")).tag("Light")
                             Text(store.t("深色主題 (Dark)", "深色主题 (Dark)", "Dark")).tag("Dark")
@@ -108,10 +103,7 @@ struct AppearanceTabView: View {
                         }
 
                         Stepper(
-                            value: Binding(
-                                get: { store.candidateFontSize },
-                                set: { store.candidateFontSize = $0; store.markDirty() }
-                            ),
+                            value: store.deferredBinding(\.candidateFontSize),
                             in: 10...32
                         ) {
                             Text("\(store.t("候選字體大小：", "候选字体大小：", "Candidate Font Size:")) \(store.candidateFontSize) pt")
@@ -122,19 +114,19 @@ struct AppearanceTabView: View {
                             CandidateColorPickerRow(
                                 store: store,
                                 label: store.t("選取反白色彩：", "选中高亮色彩：", "Text Highlight:"),
-                                selection: $store.highlightColor,
+                                keyPath: \.highlightColor,
                                 fallbackColor: currentPal.highlightBackground
                             )
                             CandidateColorPickerRow(
                                 store: store,
                                 label: store.t("候選窗背景色彩：", "候选窗背景色彩：", "Background:"),
-                                selection: $store.backgroundColor,
+                                keyPath: \.backgroundColor,
                                 fallbackColor: currentPal.background
                             )
                             CandidateColorPickerRow(
                                 store: store,
                                 label: store.t("候選字文字色彩：", "候选字文字色彩：", "Text Color:"),
-                                selection: $store.textColor,
+                                keyPath: \.textColor,
                                 fallbackColor: currentPal.primaryText
                             )
                         }
@@ -195,36 +187,18 @@ struct AppearanceTabView: View {
 
                 GroupBox(store.t("輔助視窗與提示", "辅助窗口与提示", "Floating Windows & Feedback")) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Toggle(store.t("顯示浮動狀態列", "显示浮动状态栏", "Show Floating Status Bar"), isOn: Binding(
-                            get: { store.showFloatingBar },
-                            set: { store.showFloatingBar = $0; store.markDirty() }
-                        ))
-                        Toggle(store.t("半透明浮動狀態列", "半透明浮动状态栏", "Transparent Floating Status Bar"), isOn: Binding(
-                            get: { store.transparentStatusBar },
-                            set: { store.transparentStatusBar = $0; store.markDirty() }
-                        ))
-                        Toggle(store.t("使用浮動組字視窗（取代行內底線組字）", "使用浮动组字窗口（取代行内下划线组字）", "Use Floating Input Buffer Window"), isOn: Binding(
-                            get: { store.useFloatingInputBuffer },
-                            set: { store.useFloatingInputBuffer = $0; store.markDirty() }
-                        ))
-                        Toggle(store.t("標點符號鍵盤跟隨游標位置", "标点符号键盘跟随光标位置", "Punctuation Keyboard Follows Cursor"), isOn: Binding(
-                            get: { store.keyboardFollowCursor },
-                            set: { store.keyboardFollowCursor = $0; store.markDirty() }
-                        ))
-                        Toggle(store.t("切換模式時顯示短暫提示視窗 (750 ms)", "切换模式时显示短暂提示窗口 (750 ms)", "Show Brief Mode-Switch Toast (750 ms)"), isOn: Binding(
-                            get: { store.showNotifyWindow },
-                            set: { store.showNotifyWindow = $0; store.markDirty() }
-                        ))
-                        Toggle(store.t("輸入錯誤時播放提示音", "输入错误时播放提示音", "Play Sound on Typing Error"), isOn: Binding(
-                            get: { store.playSoundOnError },
-                            set: { store.playSoundOnError = $0; store.markDirty() }
-                        ))
+                        Toggle(store.t("顯示浮動狀態列", "显示浮动状态栏", "Show Floating Status Bar"), isOn: store.deferredBinding(\.showFloatingBar))
+                        Toggle(store.t("半透明浮動狀態列", "半透明浮动状态栏", "Transparent Floating Status Bar"), isOn: store.deferredBinding(\.transparentStatusBar))
+                        Toggle(store.t("使用浮動組字視窗（取代行內底線組字）", "使用浮动组字窗口（取代行内下划线组字）", "Use Floating Input Buffer Window"), isOn: store.deferredBinding(\.useFloatingInputBuffer))
+                        Toggle(store.t("標點符號鍵盤跟隨游標位置", "标点符号键盘跟随光标位置", "Punctuation Keyboard Follows Cursor"), isOn: store.deferredBinding(\.keyboardFollowCursor))
+                        Toggle(store.t("切換模式時顯示短暫提示視窗 (750 ms)", "切换模式时显示短暂提示窗口 (750 ms)", "Show Brief Mode-Switch Toast (750 ms)"), isOn: store.deferredBinding(\.showNotifyWindow))
+                        Toggle(store.t("輸入錯誤時播放提示音", "输入错误时播放提示音", "Play Sound on Typing Error"), isOn: store.deferredBinding(\.playSoundOnError))
                     }
                     .padding(6)
                 }
 
                 GroupBox(store.t("即時打字測試區", "实时打字测试区", "Live Typing Sandbox")) {
-                    TextField(store.t("在此處直接切換 KeyKey 測試輸入...", "在此处直接切换 KeyKey 测试输入...", "Type here with KeyKey to test..."), text: $store.sandboxText)
+                    TextField(store.t("在此處直接切換 KeyKey 測試輸入...", "在此处直接切换 KeyKey 测试输入...", "Type here with KeyKey to test..."), text: store.textFieldBinding(\.sandboxText, marksDirty: false))
                         .padding(6)
                 }
             }
@@ -254,7 +228,7 @@ struct PhrasesTabView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                TextField(store.t("搜尋詞彙或讀音...", "搜索词汇或读音...", "Filter phrases or readings..."), text: $store.phraseFilter)
+                TextField(store.t("搜尋詞彙或讀音...", "搜索词汇或读音...", "Filter phrases or readings..."), text: store.textFieldBinding(\.phraseFilter, marksDirty: false))
                 Text("\(store.t("共", "共", "Total")) \(filteredPhrases.count)")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -265,7 +239,13 @@ struct PhrasesTabView: View {
 
             List(filteredPhrases, selection: Binding(
                 get: { store.selectedPhrase?.id },
-                set: { id in store.selectedPhrase = filteredPhrases.first(where: { $0.id == id }) }
+                set: { id in
+                    guard store.selectedPhrase?.id != id else { return }
+                    let snapshot = filteredPhrases
+                    store.deferViewAction { st in
+                        st.selectedPhrase = snapshot.first(where: { $0.id == id })
+                    }
+                }
             )) { row in
                 HStack {
                     Text(row.phrase).fontWeight(.medium).frame(width: 160, alignment: .leading)
@@ -285,17 +265,19 @@ struct PhrasesTabView: View {
             GroupBox(store.t("新增使用者詞彙", "新增用户词汇", "Add User Phrase")) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Picker(store.t("讀音模式：", "读音模式：", "Mode:"), selection: $store.phraseReadingMode) {
+                        Picker(store.t("讀音模式：", "读音模式：", "Mode:"), selection: store.deferredBinding(\.phraseReadingMode, marksDirty: false) { st, _ in
+                            st.autoFillReadingsForNewPhrase()
+                        }) {
                             Text(store.t("粵語 (\(store.cantoScheme))", "粤语 (\(store.cantoScheme))", "Cantonese (\(store.cantoScheme))")).tag("Cantonese")
                             Text(store.t("注音", "注音", "Phonetic")).tag("Phonetic")
                         }
                         .frame(width: 240)
-                        .onChange(of: store.phraseReadingMode) { _ in store.autoFillReadingsForNewPhrase() }
 
-                        TextField(store.t("詞彙（如：真係）", "词汇（如：真係）", "Phrase"), text: $store.newPhraseText)
-                            .onChange(of: store.newPhraseText) { _ in store.autoFillReadingsForNewPhrase() }
+                        TextField(store.t("詞彙（如：真係）", "词汇（如：真係）", "Phrase"), text: store.textFieldBinding(\.newPhraseText, marksDirty: false) { st, _ in
+                            st.autoFillReadingsForNewPhrase()
+                        })
 
-                        TextField(store.t("讀音（自動填入或手動修改）", "读音（自动填入或手动修改）", "Reading"), text: $store.newPhraseReading)
+                        TextField(store.t("讀音（自動填入或手動修改）", "读音（自动填入或手动修改）", "Reading"), text: store.textFieldBinding(\.newPhraseReading, marksDirty: false))
 
                         Button(store.t("新增", "新增", "Add")) {
                             store.addNewPhrase()
@@ -354,7 +336,7 @@ struct PhrasesTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(store.t("編輯詞彙讀音：", "编辑词汇读音：", "Edit Phrase Reading:")) \(row.phrase)")
                     .font(.headline)
-                TextField(store.t("讀音（保留 粵: / 粵調: / 粵耶: 或注音）", "读音（保留 粵: / 粵调: / 粵耶: 或注音）", "Reading (e.g. 粵: / 粵調: / 粵耶: or Bopomofo)"), text: $store.editReadingDraft)
+                TextField(store.t("讀音（保留 粵: / 粵調: / 粵耶: 或注音）", "读音（保留 粵: / 粵调: / 粵耶: 或注音）", "Reading (e.g. 粵: / 粵調: / 粵耶: or Bopomofo)"), text: store.textFieldBinding(\.editReadingDraft, marksDirty: false))
                     .frame(width: 340)
                 HStack {
                     Spacer()
@@ -412,9 +394,15 @@ struct SnippetsTabView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(store.t("分類清單", "分类清单", "Categories")).font(.headline)
-                List(Array(allCategories.enumerated()), id: \.offset, selection: Binding(
+                List(Array(allCategories.enumerated()), id: \.offset, selection: Binding<Int?>(
                     get: { store.selectedSnippetIndex },
-                    set: { if let v = $0 { store.selectedSnippetIndex = v; store.selectedSnippetItemIdx = nil } }
+                    set: { v in
+                        guard let v, v != store.selectedSnippetIndex else { return }
+                        store.deferViewAction { st in
+                            st.selectedSnippetIndex = v
+                            st.selectedSnippetItemIdx = nil
+                        }
+                    }
                 )) { idx, cat in
                     HStack {
                         Text(cat.name)
@@ -428,7 +416,7 @@ struct SnippetsTabView: View {
                 .listStyle(.bordered)
 
                 HStack {
-                    TextField(store.t("新增自訂分類...", "新增自定义分类...", "New category..."), text: $store.newSnippetCategoryName)
+                    TextField(store.t("新增自訂分類...", "新增自定义分类...", "New category..."), text: store.textFieldBinding(\.newSnippetCategoryName, marksDirty: false))
                     Button("+") {
                         let name = store.newSnippetCategoryName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !name.isEmpty else { return }
@@ -456,29 +444,31 @@ struct SnippetsTabView: View {
                         Toggle(store.t("符號按鈕格線顯示", "符号按钮网格显示", "Symbol Button Grid"), isOn: Binding(
                             get: { cat.isButtonList },
                             set: { val in
-                                guard !cat.isBuiltIn, store.selectedSnippetIndex < store.userCannedCategories.count else { return }
-                                store.userCannedCategories[store.selectedSnippetIndex].isButtonList = val
-                                store.objectWillChange.send()
-                                store.markDirty()
+                                guard !cat.isBuiltIn, cat.isButtonList != val else { return }
+                                let idx = store.selectedSnippetIndex
+                                store.deferViewAction { st in
+                                    guard idx < st.userCannedCategories.count else { return }
+                                    st.userCannedCategories[idx].isButtonList = val
+                                    st.markDirty()
+                                }
                             }
                         ))
                         .disabled(cat.isBuiltIn)
                     }
 
-                    List(Array(cat.items.enumerated()), id: \.offset, selection: $store.selectedSnippetItemIdx) { idx, item in
+                    List(Array(cat.items.enumerated()), id: \.offset, selection: store.deferredBinding(\.selectedSnippetItemIdx, marksDirty: false)) { idx, item in
                         Text(item).tag(idx)
                     }
                     .listStyle(.bordered)
 
                     if !cat.isBuiltIn {
                         HStack {
-                            TextField(store.t("新增符號或罐頭訊息...", "新增符号或罐头讯息...", "New symbol or snippet..."), text: $store.newSnippetItemText)
+                            TextField(store.t("新增符號或罐頭訊息...", "新增符号或罐头讯息...", "New symbol or snippet..."), text: store.textFieldBinding(\.newSnippetItemText, marksDirty: false))
                             Button(store.t("加入", "加入", "Add")) {
                                 let txt = store.newSnippetItemText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !txt.isEmpty, store.selectedSnippetIndex < store.userCannedCategories.count else { return }
                                 store.userCannedCategories[store.selectedSnippetIndex].items.append(txt)
                                 store.newSnippetItemText = ""
-                                store.objectWillChange.send()
                                 store.markDirty()
                             }
                             Button(store.t("刪除", "删除", "Delete")) {
@@ -486,7 +476,6 @@ struct SnippetsTabView: View {
                                       idx < store.userCannedCategories[store.selectedSnippetIndex].items.count else { return }
                                 store.userCannedCategories[store.selectedSnippetIndex].items.remove(at: idx)
                                 store.selectedSnippetItemIdx = nil
-                                store.objectWillChange.send()
                                 store.markDirty()
                             }
                             .disabled(store.selectedSnippetItemIdx == nil)
@@ -494,7 +483,6 @@ struct SnippetsTabView: View {
                                 guard let idx = store.selectedSnippetItemIdx, idx > 0, store.selectedSnippetIndex < store.userCannedCategories.count else { return }
                                 store.userCannedCategories[store.selectedSnippetIndex].items.swapAt(idx, idx - 1)
                                 store.selectedSnippetItemIdx = idx - 1
-                                store.objectWillChange.send()
                                 store.markDirty()
                             }
                             .disabled((store.selectedSnippetItemIdx ?? 0) <= 0)
@@ -503,7 +491,6 @@ struct SnippetsTabView: View {
                                       idx + 1 < store.userCannedCategories[store.selectedSnippetIndex].items.count else { return }
                                 store.userCannedCategories[store.selectedSnippetIndex].items.swapAt(idx, idx + 1)
                                 store.selectedSnippetItemIdx = idx + 1
-                                store.objectWillChange.send()
                                 store.markDirty()
                             }
                             .disabled(store.selectedSnippetItemIdx == nil || (store.selectedSnippetItemIdx! + 1 >= cat.items.count))

@@ -204,8 +204,10 @@ fi
 echo "[PASS] Binary path hygiene verified: 0 '/Users/' host paths in KeyKey & KeyKeyPreferences"
 
 swiftc -O -sdk "$SDK_PATH" \
+  -D KEYKEY_SCREENSHOT_GEN \
   -import-objc-header "$ROOT_DIR/include/keykey_engine_ffi.h" \
   "${SHARED_SRCS[@]}" \
+  "${PREFS_SRCS[@]}" \
   "$ROOT_DIR/MacOS/IME/ToolTipAndToastPanel.swift" \
   "$ROOT_DIR/MacOS/IME/CandidatePanel.swift" \
   "$ROOT_DIR/MacOS/IME/FloatingInputBufferPanel.swift" \
@@ -216,7 +218,7 @@ swiftc -O -sdk "$SDK_PATH" \
   "$ROOT_DIR/MacOS/IME/AppDelegate.swift" \
   "$ROOT_DIR/MacOS/Tests/KeyKeyMacTests.swift" \
   "$UNIV_DIR/libkeykey_engine.a" \
-  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework Carbon -framework InputMethodKit \
+  -lsqlite3 -framework CoreFoundation -framework CoreText -framework AppKit -framework Carbon -framework InputMethodKit -framework SwiftUI -framework CryptoKit \
   -o "$UNIV_DIR/KeyKeyMacTests"
 
 "$UNIV_DIR/KeyKeyMacTests" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE"

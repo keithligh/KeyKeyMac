@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import SwiftUI
 
 // MARK: - Central State & Plist/Phrase Model for 9-Tab KeyKeyPreferences.app
 
@@ -176,9 +177,67 @@ public final class PreferencesStore: ObservableObject {
     }
 
     public func markDirty() {
-        if !suppressDirty {
+        if !suppressDirty && !isDirty {
             isDirty = true
         }
+    }
+
+    /// Defers an ObservableObject mutation out of SwiftUI's active view-update transaction so
+    /// AppKit-backed controls never emit "Publishing changes from within view updates is not allowed".
+    public func deferViewAction(_ action: @escaping @MainActor (PreferencesStore) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            action(self)
+        }
+    }
+
+    public func deferredBinding<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<PreferencesStore, Value>,
+        marksDirty: Bool = true,
+        afterSet: ((PreferencesStore, Value) -> Void)? = nil
+    ) -> Binding<Value> {
+        Binding(
+            get: { self[keyPath: keyPath] },
+            set: { [weak self] newValue in
+                guard let self, self[keyPath: keyPath] != newValue else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self[keyPath: keyPath] != newValue else { return }
+                    self[keyPath: keyPath] = newValue
+                    if marksDirty {
+                        self.markDirty()
+                    }
+                    afterSet?(self, newValue)
+                }
+            }
+        )
+    }
+
+    /// Keeps NSTextField string storage synchronous (preserving live IME marked-text and caret)
+    /// while deferring secondary `isDirty` / autofill publishes out of the active update pass.
+    public func textFieldBinding(
+        _ keyPath: ReferenceWritableKeyPath<PreferencesStore, String>,
+        transform: ((String) -> String)? = nil,
+        marksDirty: Bool = true,
+        afterSetDeferred: ((PreferencesStore, String) -> Void)? = nil
+    ) -> Binding<String> {
+        Binding(
+            get: { self[keyPath: keyPath] },
+            set: { [weak self] rawValue in
+                guard let self else { return }
+                let newValue = transform?(rawValue) ?? rawValue
+                guard self[keyPath: keyPath] != newValue else { return }
+                self[keyPath: keyPath] = newValue
+                if marksDirty || afterSetDeferred != nil {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if marksDirty {
+                            self.markDirty()
+                        }
+                        afterSetDeferred?(self, newValue)
+                    }
+                }
+            }
+        )
     }
 
     public var isSelectedGenericStroke5: Bool {

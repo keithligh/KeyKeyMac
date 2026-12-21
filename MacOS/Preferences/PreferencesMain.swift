@@ -51,6 +51,7 @@ struct PreferencesRootView: View {
                         .frame(minWidth: 74, minHeight: 46)
                         .background(store.activeTab == tab ? Color.accentColor.opacity(0.18) : Color.clear)
                         .cornerRadius(7)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

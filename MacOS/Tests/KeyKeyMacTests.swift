@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import Carbon.HIToolbox
 import InputMethodKit
+import SwiftUI
+import Combine
 
 // MARK: - Test IMKTextInput Client & NSEvent Helpers for End-to-End KeyKeyInputController Tests
 
@@ -1070,7 +1072,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1028", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1028 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1029", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1029 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -1880,6 +1882,37 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 expect(!testApp.candidatePanel.isVisible,
                        "S13d: Global external mouse click dismisses non-composing AssociatedPhrase candidatePanel")
 
+                // Issue #2: Shift+1..9 Associated Phrase badges (⇧1..⇧9) and leading-space (␣) matching KeyKeyWin
+                let shiftedBadges = Array("!@#$%^&*(").map { KeyKeyCandidatePanelController.formatSelectionKeyLabel($0) }
+                let expectedBadges = ["\u{21E7}1", "\u{21E7}2", "\u{21E7}3", "\u{21E7}4", "\u{21E7}5", "\u{21E7}6", "\u{21E7}7", "\u{21E7}8", "\u{21E7}9"]
+                expect(shiftedBadges == expectedBadges
+                       && KeyKeyCandidatePanelController.formatSelectionKeyLabel(" ") == "\u{2423}"
+                       && KeyKeyCandidatePanelController.formatSelectionKeyLabel("1") == "1"
+                       && KeyKeyCandidatePanelController.formatSelectionKeyLabel("\u{00B7}") == "\u{00B7}",
+                       "S13e: formatSelectionKeyLabel maps !..(( -> ⇧1..⇧9 and ' ' -> ␣ matching KeyKeyWin while keeping digits & masked dots")
+
+                commitMForAssociated(ctrl: ctrl, client: client)
+                let vertLabels = testApp.candidatePanel.currentDisplayedKeyLabels
+                expect(vertLabels.count >= 4 && Array(vertLabels.prefix(4)) == Array(expectedBadges.prefix(4)),
+                       "S13e: Vertical AssociatedPhrase CandidatePanel displays ⇧1..⇧4 badges (got \(vertLabels))")
+                var horizSnap = KeyKeyStepSnapshot()
+                horizSnap.handled = true
+                horizSnap.stateChanged = true
+                horizSnap.candidateVisible = true
+                horizSnap.candidateHorizontal = true
+                horizSnap.candidateInControl = true
+                horizSnap.candidates = ["該", "該晒", "係", "好"]
+                horizSnap.selectionKeys = Array("!@#$")
+                horizSnap.pageCount = 1
+                testApp.candidatePanel.update(
+                    snapshot: horizSnap,
+                    appearance: KeyKeyAppearanceSettings(),
+                    caretRect: NSRect(x: 320, y: 420, width: 2, height: 18)
+                )
+                let horizLabels = testApp.candidatePanel.currentDisplayedKeyLabels
+                expect(horizLabels == Array(expectedBadges.prefix(4)),
+                       "S13e: Horizontal AssociatedPhrase CandidatePanel displays ⇧1..⇧4 badges (got \(horizLabels))")
+
                 ctrl.deactivateServer(client)
                 testApp.hideAllPanels()
             } else {
@@ -1890,6 +1923,160 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             gDocS13.setArray("ActivatedAroundFilters", [])
             try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
             runtime.checkConfigStampsNow(signaled: true)
+        }
+    }
+
+    // 14. KeyKeyPreferences UI Hit-Area (#1) & Zero SwiftUI View-Update Publish Warnings (#3)
+    do {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let prefsMainSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesMain.swift"), encoding: .utf8)) ?? ""
+        let prefsCoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsCore.swift"), encoding: .utf8)) ?? ""
+        let prefsExtraSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsExtra.swift"), encoding: .utf8)) ?? ""
+        expect(prefsMainSrc.contains(".contentShape(Rectangle())") && prefsMainSrc.contains(".buttonStyle(.plain)"),
+               "S14: PreferencesMain attaches .contentShape(Rectangle()) to .buttonStyle(.plain) top tab buttons (#1)")
+        expect(!prefsCoreSrc.contains("struct PunctuationStylePicker: View {\n    @ObservedObject")
+               && !prefsCoreSrc.contains("struct CharacterSetPicker: View {\n    @ObservedObject")
+               && !prefsExtraSrc.contains("struct CandidateColorPickerRow: View {\n    @ObservedObject")
+               && !prefsExtraSrc.contains(".onChange(of: store.phraseReadingMode)")
+               && !prefsExtraSrc.contains("store.objectWillChange.send()"),
+               "S14: Leaf Preferences helpers omit redundant @ObservedObject, drop deprecated .onChange, and emit zero duplicate objectWillChange (#3)")
+
+        func findFirstControl<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+            if let hit = view as? T { return hit }
+            for sub in view.subviews {
+                if let found = findFirstControl(type, in: sub) { return found }
+            }
+            return nil
+        }
+
+        MainActor.assumeIsolated {
+            let prefsTmpDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsUITest", isDirectory: true).path
+            try? fm.createDirectory(atPath: prefsTmpDir, withIntermediateDirectories: true)
+            let prefsStore = PreferencesStore(userDir: prefsTmpDir, dataDir: dataDir)
+
+            let offscreenWin = NSWindow(
+                contentRect: NSRect(x: -5000, y: -5000, width: 880, height: 670),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            let hosting = NSHostingView(rootView: PreferencesRootView(store: prefsStore, onClose: {}))
+            offscreenWin.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+
+            // Switch across all 9 tabs without marking clean preferences dirty
+            for tab in PreferencesTab.allCases {
+                prefsStore.selectTab(tab)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+            }
+            expect(!prefsStore.isDirty, "S14: Switching across all 9 Preferences tabs keeps isDirty=false")
+
+            // Issue #3: Exercise Cangjie 5 <-> 3 segmented switches (3x) & popup picker
+            prefsStore.selectTab(.cangjie)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            var segClicks = 0
+            for _ in 0..<3 {
+                if let seg = findFirstControl(NSSegmentedControl.self, in: hosting) {
+                    seg.selectedSegment = (seg.selectedSegment == 0 ? 1 : 0)
+                    _ = seg.sendAction(seg.action, to: seg.target)
+                    segClicks += 1
+                }
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            expect(segClicks == 3 && prefsStore.cjGeneration == 3 && !prefsStore.isDirty,
+                   "S14: Cangjie segmented generation picker switches 5->3->5->3 cleanly via deferred binding (clicks=\(segClicks), gen=\(prefsStore.cjGeneration), dirty=\(prefsStore.isDirty))")
+
+            // Exercise deferredBinding & textFieldBinding directly while PreferencesRootView is mounted
+            let punctBinding = prefsStore.deferredBinding(\.cjPunctStyle)
+            punctBinding.wrappedValue = "Punctuations-cj-halfwidth-cin"
+            let matchOneBinding = prefsStore.textFieldBinding(\.genMatchOne, transform: { String($0.prefix(1)) })
+            matchOneBinding.wrappedValue = "!extra"
+            let primaryImBinding = prefsStore.deferredBinding(\.primaryInputMethod) { store, newMode in
+                store.phraseReadingMode = (newMode == "SmartMandarin" || newMode == "TraditionalMandarin") ? "bpmf" : "cantonese"
+            }
+            primaryImBinding.wrappedValue = "SmartMandarin"
+            // textFieldBinding mutates storage synchronously for IME marked-text safety, while deferredBinding & markDirty publish on the next runloop turn
+            let syncTruncated = (prefsStore.genMatchOne == "!")
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            expect(syncTruncated
+                   && prefsStore.genMatchOne == "!"
+                   && prefsStore.cjPunctStyle == "Punctuations-cj-halfwidth-cin"
+                   && prefsStore.primaryInputMethod == "SmartMandarin"
+                   && prefsStore.phraseReadingMode == "bpmf"
+                   && prefsStore.isDirty,
+                   "S14: deferredBinding & textFieldBinding update PreferencesStore state, truncate wildcard synchronously, run onChange, and mark dirty without view-update faults")
+
+            // Generic tab NSTableView selection switch
+            prefsStore.loadAll()
+            prefsStore.selectTab(.generic)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            if let tv = findFirstControl(NSTableView.self, in: hosting), prefsStore.genericModules.count > 1 {
+                tv.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            let expectedMod = prefsStore.genericModules.count > 1 ? prefsStore.genericModules[1].moduleId : prefsStore.selectedGenericId
+            expect(prefsStore.selectedGenericId == expectedMod && !prefsStore.isDirty,
+                   "S14: Generic module List selection switches cleanly without dirtying (selected=\(prefsStore.selectedGenericId), expected=\(expectedMod))")
+
+            // Appearance tab orientation segmented picker + font size stepper
+            prefsStore.selectTab(.appearance)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            if let seg = findFirstControl(NSSegmentedControl.self, in: hosting) {
+                seg.selectedSegment = 1
+                _ = seg.sendAction(seg.action, to: seg.target)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            if let stp = findFirstControl(NSStepper.self, in: hosting) {
+                stp.integerValue = 18
+                _ = stp.sendAction(stp.action, to: stp.target)
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            }
+            expect(prefsStore.horizontalCandidatePanel && prefsStore.candidateFontSize != 14 && prefsStore.isDirty,
+                   "S14: Appearance segmented orientation & font stepper update cleanly via deferred bindings (horiz=\(prefsStore.horizontalCandidatePanel), size=\(prefsStore.candidateFontSize), dirty=\(prefsStore.isDirty))")
+
+            // Snippets tab: value-type KeyKeyCannedCategory mutations fire objectWillChange even when isDirty is already true
+            prefsStore.selectTab(.snippets)
+            prefsStore.userCannedCategories.append(KeyKeyCannedCategory(name: "TestCat", isButtonList: false, items: ["^_^"], isBuiltIn: false))
+            prefsStore.selectedSnippetIndex = 0
+            prefsStore.markDirty()
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            var snippetWillChangeCount = 0
+            let snippetCancellable = prefsStore.objectWillChange.sink { _ in
+                snippetWillChangeCount += 1
+            }
+            prefsStore.deferViewAction { st in
+                st.userCannedCategories[0].isButtonList = true
+                st.markDirty()
+            }
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            let toggledOnPublishCount = snippetWillChangeCount
+            snippetWillChangeCount = 0
+            prefsStore.userCannedCategories[0].items.append("T_T")
+            let itemAppendPublishCount = snippetWillChangeCount
+            _ = snippetCancellable
+            expect(prefsStore.isDirty
+                   && prefsStore.userCannedCategories[0].isButtonList
+                   && prefsStore.userCannedCategories[0].items == ["^_^", "T_T"]
+                   && toggledOnPublishCount >= 1
+                   && itemAppendPublishCount >= 1,
+                   "S14: Value-type KeyKeyCannedCategory mutations fire objectWillChange even when isDirty is already true (togglePub=\(toggledOnPublishCount), itemPub=\(itemAppendPublishCount))")
+
+            offscreenWin.contentView = nil
         }
     }
 
