@@ -280,6 +280,29 @@ public enum KeyKeyPlistStore {
 }
 
 public enum KeyKeyBundleDeployer {
+    private static func clearOwnedImmutableFlag(atPath path: String) {
+        var st = stat()
+        guard Darwin.lstat(path, &st) == 0 else { return }
+        if (st.st_flags & UInt32(UF_IMMUTABLE)) != 0 && st.st_uid == Darwin.geteuid() {
+            _ = Darwin.lchflags(path, st.st_flags & ~UInt32(UF_IMMUTABLE))
+        }
+    }
+
+    private static func clearOwnedImmutableFlagsRecursively(at rootURL: URL) {
+        clearOwnedImmutableFlag(atPath: rootURL.path)
+        var rootStat = stat()
+        guard Darwin.lstat(rootURL.path, &rootStat) == 0,
+              (rootStat.st_mode & S_IFMT) == S_IFDIR else {
+            return
+        }
+        let fm = FileManager.default
+        if let enumerator = fm.enumerator(at: rootURL, includingPropertiesForKeys: nil, options: []) {
+            for case let itemURL as URL in enumerator {
+                clearOwnedImmutableFlag(atPath: itemURL.path)
+            }
+        }
+    }
+
     private static func copyToSameVolumeSibling(_ stagedURL: URL, in parentURL: URL) throws -> URL {
         let fm = FileManager.default
         let siblingURL = parentURL.appendingPathComponent(".KeyKey.deploy.\(getpid()).\(UUID().uuidString)")
@@ -299,10 +322,10 @@ public enum KeyKeyBundleDeployer {
     /// and in-place upgrades complete atomically on APFS/HFS+ without any disappearance window
     /// where running apps watching via `HIToolbox!InputSourceFSEventCallback` could observe
     /// `InputSourceCacheIndex == -1` and memoize `IsSelectCapable = kCFBooleanFalse`.
-    /// Only when the target filesystem itself rejects `RENAME_SWAP` (`ENOTSUP` / `EINVAL`,
-    /// where the kernel provides no atomic directory-swap primitive) does this fall back to
-    /// `FileManager.replaceItemAt` for crash-safe replacement; all other `renamex_np` errors
-    /// fail immediately without disturbing `targetPath`.
+    /// Clears user-owned `UF_IMMUTABLE` flags on `targetPath` before swapping. When the target
+    /// filesystem or policy rejects `RENAME_SWAP` (`ENOTSUP` / `EINVAL` / `EPERM` / `EACCES`),
+    /// stages a same-volume sibling first (failing without touching `targetPath` if `parentURL`
+    /// is unwritable) and falls back to a crash-safe same-directory backup-swap with rollback.
     public static func deployBundleAtomically(stagedPath: String, targetPath: String) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: stagedPath) else {
@@ -320,25 +343,33 @@ public enum KeyKeyBundleDeployer {
 
         var targetStat = stat()
         if Darwin.lstat(targetPath, &targetStat) == 0 {
+            clearOwnedImmutableFlagsRecursively(at: targetURL)
             if Darwin.renamex_np(stagedPath, targetPath, UInt32(RENAME_SWAP)) == 0 {
                 return
             }
             let swapErr = errno
-            if swapErr == ENOTSUP || swapErr == EINVAL {
-                _ = try fm.replaceItemAt(targetURL, withItemAt: stagedURL)
-                return
-            }
-            guard swapErr == EXDEV else {
+            guard swapErr == EXDEV || swapErr == ENOTSUP || swapErr == EINVAL
+                || swapErr == EPERM || swapErr == EACCES else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(swapErr))
             }
-            // Cross-volume staging: copy beside the target first so the swap stays one same-volume
-            // transaction and the existing bundle never disappears on APFS/HFS+.
+            // Stage beside the target first: proves write access and disk space on target's volume
+            // before touching targetPath, and enables same-volume RENAME_SWAP or rollback rename.
             let siblingURL = try copyToSameVolumeSibling(stagedURL, in: parentURL)
             defer { try? fm.removeItem(at: siblingURL) }
             if Darwin.renamex_np(siblingURL.path, targetPath, UInt32(RENAME_SWAP)) != 0 {
                 let siblingSwapErr = errno
-                if siblingSwapErr == ENOTSUP || siblingSwapErr == EINVAL {
-                    _ = try fm.replaceItemAt(targetURL, withItemAt: siblingURL)
+                if siblingSwapErr == ENOTSUP || siblingSwapErr == EINVAL
+                    || siblingSwapErr == EPERM || siblingSwapErr == EACCES {
+                    let backupURL = parentURL.appendingPathComponent(".KeyKey.backup.\(getpid()).\(UUID().uuidString)")
+                    guard Darwin.rename(targetPath, backupURL.path) == 0 else {
+                        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                    }
+                    if Darwin.rename(siblingURL.path, targetPath) != 0 {
+                        let renameErr = errno
+                        _ = Darwin.rename(backupURL.path, targetPath)
+                        throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErr))
+                    }
+                    try? fm.removeItem(at: backupURL)
                 } else {
                     throw NSError(domain: NSPOSIXErrorDomain, code: Int(siblingSwapErr))
                 }

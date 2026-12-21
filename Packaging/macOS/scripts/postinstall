@@ -1,6 +1,9 @@
 #!/bin/bash
 set -u
 
+PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
+
 STAGING_DIR="/Library/Application Support/KeyKeyMac"
 STAGING_TGZ="$STAGING_DIR/KeyKey.app.tgz"
 LEGACY_SYS_APP="/Library/Input Methods/KeyKey.app"
@@ -10,17 +13,261 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 log_info() { echo "[KeyKeyMac postinstall] $*"; }
 log_error() { echo "[KeyKeyMac postinstall] ERROR: $*" >&2; }
 
-# Every user-domain file operation runs with the owning user's credentials so root never
-# executes, extracts into, or changes ownership of user-writable paths.
+# Apple-signed Sealed System Volume /usr/bin/perl POSIX privilege drop.
+# Avoids sudoers/PAM failures in non-TTY root package scripts and requires no Xcode CLT.
+PERL_EXEC_AS_USER='
+use strict;
+use warnings;
+use POSIX ();
+
+my ($uid, $gid, $groups, $home, $user, $sep, @cmd) = @ARGV;
+die "invalid privilege-drop args\n" unless defined($sep) && $sep eq "--" && @cmd > 0;
+die "invalid uid/gid\n" unless $uid =~ /\A\d+\z/ && $gid =~ /\A\d+\z/ && int($uid) > 0;
+$uid = int($uid);
+$gid = int($gid);
+
+my $ng_max = POSIX::sysconf(&POSIX::_SC_NGROUPS_MAX);
+$ng_max = 16 if !defined($ng_max) || $ng_max < 1 || $ng_max > 16;
+my %seen_gid = ($gid => 1);
+my @glist = ($gid);
+for my $g (grep { /\A\d+\z/ } split(/\s+/, defined($groups) ? $groups : "")) {
+    my $gi = int($g);
+    next if $seen_gid{$gi}++;
+    push @glist, $gi;
+    last if @glist >= $ng_max;
+}
+
+my $orig_euid = POSIX::geteuid();
+my $orig_ruid = POSIX::getuid();
+if ($orig_euid == 0) {
+    $! = 0;
+    $) = "$gid " . join(" ", @glist);
+    die "setgroups/egid failed: $!\n" if $!;
+    $! = 0;
+    $( = $gid;
+    die "setrgid failed: $!\n" if $!;
+    defined(POSIX::setgid($gid)) or die "POSIX::setgid failed: $!\n";
+    defined(POSIX::setuid($uid)) or die "POSIX::setuid failed: $!\n";
+    if (defined(POSIX::setuid(0))) {
+        die "dropped root privilege unexpectedly recoverable\n";
+    }
+} elsif ($orig_euid != $uid || $orig_ruid != $uid) {
+    die "cannot switch from uid=$orig_ruid/euid=$orig_euid to uid=$uid\n";
+}
+
+die "uid/gid verification failed\n"
+    unless POSIX::getuid() == $uid && POSIX::geteuid() == $uid
+        && ($orig_euid != 0 || (POSIX::getgid() == $gid && POSIX::getegid() == $gid));
+
+chdir("/") or die "chdir / failed: $!\n";
+my $lang = defined($ENV{LANG}) ? $ENV{LANG} : "en_US.UTF-8";
+%ENV = (
+    HOME    => $home,
+    USER    => $user,
+    LOGNAME => $user,
+    PATH    => "/usr/bin:/bin:/usr/sbin:/sbin",
+    LANG    => $lang,
+);
+{ exec { $cmd[0] } @cmd; }
+die "exec $cmd[0] failed: $!\n";
+'
+
+# Descriptor-pinned O_RDONLY|O_NOFOLLOW|O_DIRECTORY repair for stale uid-0 Library dirs
+# left behind by legacy root installers. Never follows symlinks, never creates dirs, never recurses.
+PERL_HEAL_ROOT_DIRS='
+use strict;
+use warnings;
+use Fcntl qw(O_RDONLY O_NOFOLLOW O_DIRECTORY);
+
+my ($home, $uid, $gid) = @ARGV;
+exit 0 unless defined($home) && $home ne "" && $uid =~ /\A\d+\z/ && $gid =~ /\A\d+\z/;
+$uid = int($uid);
+$gid = int($gid);
+exit 0 unless $uid > 0;
+
+my $oflags = O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
+sysopen(my $hfh, $home, $oflags) or exit 0;
+my $lib_name = "Library";
+my $lfd = syscall(463, fileno($hfh), $lib_name, $oflags, 0);
+if ($lfd < 0) {
+    close($hfh);
+    exit 0;
+}
+open(my $lfh, "<&=", $lfd) or do { close($hfh); exit 0; };
+my @lst = stat($lfh);
+if (@lst && $lst[4] == 0) {
+    syscall(123, fileno($lfh), $uid, $gid);
+    syscall(124, fileno($lfh), (($lst[2] & 0777) | 0700));
+}
+for my $sub ("Input Methods", "Caches") {
+    my $sub_name = "$sub";
+    my $cfd = syscall(463, fileno($lfh), $sub_name, $oflags, 0);
+    next if $cfd < 0;
+    open(my $cfh, "<&=", $cfd) or next;
+    my @cst = stat($cfh);
+    if (@cst && $cst[4] == 0) {
+        syscall(123, fileno($cfh), $uid, $gid);
+        syscall(124, fileno($cfh), (($cst[2] & 0777) | 0700));
+    }
+    close($cfh);
+}
+close($lfh);
+close($hfh);
+exit 0;
+'
+
+# Atomic bundle deployer executed strictly as the target user using Apple SSV /usr/bin/perl.
+# Uses Darwin SYS_renameatx_np (488, AT_FDCWD=-2, RENAME_SWAP=2) with same-volume sibling staging
+# and crash-safe rollback backup-swap recovery; never executes ad-hoc binaries out of ~/Library/Caches.
+PERL_DEPLOY_BUNDLE='
+use strict;
+use warnings;
+use Errno qw(EXDEV ENOTSUP EINVAL EPERM EACCES);
+
+my ($staged, $target) = @ARGV;
+die "usage: staged target\n" unless defined($staged) && defined($target);
+$staged =~ s|/+$||;
+$target =~ s|/+$||;
+
+my @sst = lstat($staged);
+die "staged bundle missing or symlink: $staged\n" unless @sst && -d _ && !-l _;
+
+my ($parent) = ($target =~ m|\A(.*)/[^/]+\z|);
+die "invalid target path: $target\n" unless defined($parent) && $parent ne "";
+
+my @tst = lstat($target);
+if (@tst) {
+    my $s_path = "$staged";
+    my $t_path = "$target";
+    if (syscall(488, -2, $s_path, -2, $t_path, 2) == 0) {
+        exit 0;
+    }
+    my $swap_err = 0 + $!;
+    if ($swap_err != EXDEV && $swap_err != ENOTSUP && $swap_err != EINVAL
+        && $swap_err != EPERM && $swap_err != EACCES) {
+        die "RENAME_SWAP failed (errno=$swap_err): $!\n";
+    }
+
+    my $sib = "$parent/.KeyKey.deploy.$$." . int(rand(1000000));
+    if (system("/usr/bin/ditto", $staged, $sib) != 0) {
+        system("/bin/rm", "-rf", $sib);
+        die "ditto to same-volume sibling failed (rc=$?)\n";
+    }
+
+    my $sb_path = "$sib";
+    my $tb_path = "$target";
+    if (syscall(488, -2, $sb_path, -2, $tb_path, 2) == 0) {
+        system("/bin/rm", "-rf", $sib);
+        exit 0;
+    }
+    my $sib_err = 0 + $!;
+    if ($sib_err == ENOTSUP || $sib_err == EINVAL || $sib_err == EPERM || $sib_err == EACCES) {
+        my $bak = "$parent/.KeyKey.backup.$$." . int(rand(1000000));
+        if (!CORE::rename($target, $bak)) {
+            my $re = $!;
+            system("/bin/rm", "-rf", $sib);
+            die "backup rename failed: $re\n";
+        }
+        if (!CORE::rename($sib, $target)) {
+            my $re = $!;
+            CORE::rename($bak, $target);
+            system("/bin/rm", "-rf", $sib);
+            die "install rename failed (restored previous bundle): $re\n";
+        }
+        system("/bin/rm", "-rf", $bak);
+        exit 0;
+    }
+
+    system("/bin/rm", "-rf", $sib);
+    die "sibling RENAME_SWAP failed (errno=$sib_err)\n";
+}
+
+if (CORE::rename($staged, $target)) {
+    exit 0;
+}
+my $rename_err = 0 + $!;
+if ($rename_err == EXDEV) {
+    my $sib = "$parent/.KeyKey.deploy.$$." . int(rand(1000000));
+    if (system("/usr/bin/ditto", $staged, $sib) != 0) {
+        system("/bin/rm", "-rf", $sib);
+        die "ditto to same-volume sibling failed (rc=$?)\n";
+    }
+    if (!CORE::rename($sib, $target)) {
+        my $re = $!;
+        system("/bin/rm", "-rf", $sib);
+        die "fresh sibling rename failed: $re\n";
+    }
+    exit 0;
+}
+die "fresh rename failed (errno=$rename_err): $!\n";
+'
+
+# Deduplicates a user's supplementary GIDs with primary $gid first and clamps to macOS NGROUPS_MAX (16)
+# so root setgroups(2) never fails with EINVAL for macOS admin accounts belonging to >16 groups.
+clamp_group_list() {
+    local primary_gid="$1" raw_groups="${2:-}"
+    local out="$primary_gid" count=1 g
+    for g in $raw_groups; do
+        case "$g" in ''|*[!0-9]*) continue ;; esac
+        case " $out " in *" $g "*) continue ;; esac
+        out="$out $g"
+        count=$((count + 1))
+        if [ "$count" -ge 16 ]; then
+            break
+        fi
+    done
+    printf '%s\n' "$out"
+}
+
+# Every user-domain file operation runs with the owning user's credentials via SSV /usr/bin/perl
+# POSIX privilege drop so root never extracts into or mutates user-writable bundle paths.
 run_as_user() {
-    local user="$1"
-    shift
-    /usr/bin/sudo -H -u "$user" "$@"
+    local user="$1" home="$2"
+    shift 2
+    local uid gid raw_groups groups
+    uid="$(/usr/bin/id -u "$user" 2>/dev/null || true)"
+    gid="$(/usr/bin/id -g "$user" 2>/dev/null || true)"
+    raw_groups="$(/usr/bin/id -G "$user" 2>/dev/null || printf '%s' "$gid")"
+    if [ -z "$uid" ] || [ -z "$gid" ]; then
+        log_error "Cannot resolve UID/GID for user '$user'."
+        return 1
+    fi
+    groups="$(clamp_group_list "$gid" "$raw_groups")"
+    /usr/bin/perl -MPOSIX -e "$PERL_EXEC_AS_USER" "$uid" "$gid" "$groups" "$home" "$user" -- "$@"
+}
+
+run_as_user_in_session() {
+    local uid="$1" user="$2" home="$3"
+    shift 3
+    local gid raw_groups groups
+    gid="$(/usr/bin/id -g "$user" 2>/dev/null || true)"
+    raw_groups="$(/usr/bin/id -G "$user" 2>/dev/null || printf '%s' "$gid")"
+    if [ -z "$uid" ] || [ -z "$gid" ]; then
+        return 1
+    fi
+    groups="$(clamp_group_list "$gid" "$raw_groups")"
+    /bin/launchctl asuser "$uid" /usr/bin/perl -MPOSIX -e "$PERL_EXEC_AS_USER" "$uid" "$gid" "$groups" "$home" "$user" -- "$@"
+}
+
+resolve_console_user() {
+    local user
+    user="$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)"
+    case "$user" in
+        ""|root|loginwindow|_mbsetupuser)
+            user="$(printf 'show State:/Users/ConsoleUser\n' | /usr/sbin/scutil 2>/dev/null \
+                | /usr/bin/awk '/^[[:space:]]*Name[[:space:]]*:/ { sub(/^[[:space:]]*Name[[:space:]]*:[[:space:]]*/, ""); print; exit }' || true)"
+            ;;
+    esac
+    printf '%s\n' "$user"
 }
 
 home_for_user() {
-    local user="$1" home
-    home="$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true)"
+    local user="$1" home=""
+    home="$(/usr/bin/dscl -plist . -read "/Users/$user" NFSHomeDirectory 2>/dev/null \
+        | /usr/bin/plutil -extract dsAttrTypeStandard:NFSHomeDirectory.0 raw -o - - 2>/dev/null || true)"
+    if [ -z "$home" ]; then
+        home="$(/usr/bin/perl -e 'my @pw = getpwnam($ARGV[0]); print $pw[7] if defined($pw[7]);' "$user" 2>/dev/null || true)"
+    fi
     if [ -z "$home" ] && [ -d "/Users/$user" ]; then
         home="/Users/$user"
     fi
@@ -29,26 +276,71 @@ home_for_user() {
     fi
 }
 
-# Extracts KeyKey.app.tgz as <user> into a private stage under <home>/Library/Caches (same volume as
-# <home>/Library/Input Methods) and swaps it in atomically via KeyKey --deploy-bundle.
+heal_root_owned_user_dirs() {
+    local user="$1" home="$2"
+    if [ "${EUID:-$(/usr/bin/id -u)}" -ne 0 ]; then
+        return 0
+    fi
+    local uid gid
+    uid="$(/usr/bin/id -u "$user" 2>/dev/null || true)"
+    gid="$(/usr/bin/id -g "$user" 2>/dev/null || true)"
+    if [ -n "$uid" ] && [ -n "$gid" ]; then
+        /usr/bin/perl -MFcntl=O_RDONLY,O_NOFOLLOW,O_DIRECTORY -e "$PERL_HEAL_ROOT_DIRS" "$home" "$uid" "$gid" >/dev/null 2>&1 || true
+    fi
+}
+
+# Streams archive_tgz via stdin into a private stage under <home>/Library/Caches as <user>
+# and deploys it atomically into <home>/Library/Input Methods/KeyKey.app using Apple SSV /usr/bin/perl.
 # Returns non-zero and leaves any existing bundle untouched when a step fails.
 deploy_user_bundle() {
-    local user="$1" home="$2"
+    local user="$1" home="$2" archive_tgz="${3:-$STAGING_TGZ}"
     local im_dir="$home/Library/Input Methods"
     local caches_dir="$home/Library/Caches"
-    local stage rc=1
-    run_as_user "$user" /bin/mkdir -p "$im_dir" "$caches_dir" || return 1
-    stage="$(run_as_user "$user" /usr/bin/mktemp -d "$caches_dir/com.keithli.KeyKey.stage.XXXXXX")" || return 1
-    [ -n "$stage" ] || return 1
-    if run_as_user "$user" /usr/bin/tar -xzf "$STAGING_TGZ" -C "$stage" \
-        && run_as_user "$user" /bin/test -d "$stage/KeyKey.app"; then
-        run_as_user "$user" /bin/chmod -R u+rwX,go+rX "$stage/KeyKey.app" >/dev/null 2>&1 || true
-        run_as_user "$user" /usr/bin/xattr -dr com.apple.quarantine "$stage/KeyKey.app" >/dev/null 2>&1 || true
-        if run_as_user "$user" "$stage/KeyKey.app/Contents/MacOS/KeyKey" --deploy-bundle "$stage/KeyKey.app" "$im_dir/KeyKey.app"; then
-            rc=0
-        fi
+    local target_app="$im_dir/KeyKey.app"
+    local stage="" rc=1
+
+    if [ ! -f "$archive_tgz" ]; then
+        log_error "Archive missing for $user: $archive_tgz"
+        return 1
     fi
-    run_as_user "$user" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
+
+    if [ "${EUID:-$(/usr/bin/id -u)}" -eq 0 ]; then
+        /usr/bin/xattr -d com.apple.quarantine "$archive_tgz" >/dev/null 2>&1 || true
+        heal_root_owned_user_dirs "$user" "$home"
+    fi
+
+    if ! run_as_user "$user" "$home" /bin/mkdir -p "$im_dir" "$caches_dir"; then
+        log_error "Failed to prepare user directories '$im_dir' and '$caches_dir' as '$user'."
+        return 1
+    fi
+
+    stage="$(run_as_user "$user" "$home" /usr/bin/mktemp -d "$caches_dir/com.keithli.KeyKey.stage.XXXXXX")" || {
+        log_error "Failed to create staging directory in '$caches_dir' as '$user'."
+        return 1
+    }
+    [ -n "$stage" ] || return 1
+
+    if run_as_user "$user" "$home" /usr/bin/tar -xzf - -C "$stage" < "$archive_tgz" \
+        && run_as_user "$user" "$home" /bin/test -d "$stage/KeyKey.app"; then
+        run_as_user "$user" "$home" /bin/chmod -R u+rwX,go+rX "$stage/KeyKey.app" >/dev/null 2>&1 || true
+        run_as_user "$user" "$home" /usr/bin/xattr -dr com.apple.quarantine "$stage/KeyKey.app" >/dev/null 2>&1 || true
+        if run_as_user "$user" "$home" /bin/test -e "$target_app"; then
+            run_as_user "$user" "$home" /usr/bin/chflags -R nouchg "$target_app" >/dev/null 2>&1 || true
+        fi
+        if run_as_user "$user" "$home" /usr/bin/perl -MErrno=EXDEV,ENOTSUP,EINVAL,EPERM,EACCES -e "$PERL_DEPLOY_BUNDLE" "$stage/KeyKey.app" "$target_app"; then
+            if run_as_user "$user" "$home" /bin/test -x "$target_app/Contents/MacOS/KeyKey"; then
+                rc=0
+            else
+                log_error "Deployed bundle missing executable at '$target_app/Contents/MacOS/KeyKey'."
+            fi
+        else
+            log_error "Atomic bundle swap failed for '$target_app' as '$user'."
+        fi
+    else
+        log_error "Archive extraction failed into '$stage' as '$user'."
+    fi
+
+    run_as_user "$user" "$home" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
     return "$rc"
 }
 
@@ -62,25 +354,25 @@ user_enables_keykey() {
     local domain plist xml rc
     local had_unknown=0
 
-    if ! run_as_user "$user" /bin/test -d "$prefs_dir"; then
-        if run_as_user "$user" /bin/test -r "$home" && run_as_user "$user" /bin/test -x "$home"; then
-            if ! run_as_user "$user" /bin/test -e "$prefs_dir"; then
+    if ! run_as_user "$user" "$home" /bin/test -d "$prefs_dir"; then
+        if run_as_user "$user" "$home" /bin/test -r "$home" && run_as_user "$user" "$home" /bin/test -x "$home"; then
+            if ! run_as_user "$user" "$home" /bin/test -e "$prefs_dir"; then
                 return 1
             fi
         fi
         return 2
     fi
 
-    if ! run_as_user "$user" /bin/test -r "$prefs_dir" || ! run_as_user "$user" /bin/test -x "$prefs_dir"; then
+    if ! run_as_user "$user" "$home" /bin/test -r "$prefs_dir" || ! run_as_user "$user" "$home" /bin/test -x "$prefs_dir"; then
         return 2
     fi
 
     for domain in com.apple.inputsources com.apple.HIToolbox; do
         plist="$prefs_dir/$domain.plist"
-        if ! run_as_user "$user" /bin/test -e "$plist"; then
+        if ! run_as_user "$user" "$home" /bin/test -e "$plist"; then
             continue
         fi
-        xml="$(run_as_user "$user" /usr/bin/plutil -convert xml1 -o - "$plist" 2>/dev/null)"
+        xml="$(run_as_user "$user" "$home" /usr/bin/plutil -convert xml1 -o - "$plist" 2>/dev/null)"
         rc=$?
         if [ "$rc" -ne 0 ] || [ -z "$xml" ]; then
             had_unknown=1
@@ -97,20 +389,24 @@ user_enables_keykey() {
     return 1
 }
 
+if [ "${KEYKEY_POSTINSTALL_SOURCE_ONLY:-0}" = "1" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+
 # Terminate stale KeyKey processes before deploying the updated user-domain bundle.
-killall KeyKeyPreferences >/dev/null 2>&1 || true
-killall KeyKey >/dev/null 2>&1 || true
+/usr/bin/killall KeyKeyPreferences >/dev/null 2>&1 || true
+/usr/bin/killall KeyKey >/dev/null 2>&1 || true
 
 # kUserDomain ~/Library/Input Methods is required on macOS 27 so CarbonCore IntlFileCache scans
 # KeyKey.app into per-user and per-container IntlDataCache.le.kbdx.
-CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+CONSOLE_USER="$(resolve_console_user)"
 case "$CONSOLE_USER" in
     ""|root|loginwindow|_mbsetupuser)
         log_error "No logged-in console user. Install KeyKeyMac from the desktop session of the user who will type with it."
         exit 1
         ;;
 esac
-CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+CONSOLE_UID="$(/usr/bin/id -u "$CONSOLE_USER" 2>/dev/null || true)"
 CONSOLE_HOME="$(home_for_user "$CONSOLE_USER")"
 if [ -z "$CONSOLE_UID" ] || [ -z "$CONSOLE_HOME" ]; then
     log_error "Cannot resolve the UID or home directory of console user '$CONSOLE_USER'."
@@ -132,7 +428,7 @@ log_info "Deployed $USER_APP"
 # preferences enable KeyKey; keep the legacy bundle if enumeration, inspection, or any migration fails.
 if [ -d "$LEGACY_SYS_APP" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
     LEGACY_REMOVABLE=1
-    USER_LIST="$(dscl . -list /Users UniqueID 2>/dev/null)"
+    USER_LIST="$(/usr/bin/dscl . -list /Users UniqueID 2>/dev/null)"
     if [ $? -ne 0 ] || [ -z "$USER_LIST" ]; then
         LEGACY_REMOVABLE=0
         log_error "Could not enumerate local accounts; keeping $LEGACY_SYS_APP."
@@ -167,42 +463,42 @@ if [ -d "$LEGACY_SYS_APP" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
     if [ "$LEGACY_REMOVABLE" -eq 1 ]; then
         if [ -x "$LSREGISTER" ]; then
             "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-            launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+            run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
                 "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
         fi
-        rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+        /bin/rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
     fi
 elif [ -x "$LSREGISTER" ]; then
     "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
-    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+    run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
 fi
 
 # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
 # sandboxed system extensions regenerate fresh bundle metadata from ~/Library/Input Methods/KeyKey.app
 # without terminating any system UI processes.
-USER_CACHE_DIR="$(launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+USER_CACHE_DIR="$(run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" /usr/bin/getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
 case "$USER_CACHE_DIR" in
     /var/folders/*|/private/var/folders/*)
-        rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
-              "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
+        /bin/rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
+                   "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
         ;;
 esac
 
 if [ -x "$LSREGISTER" ]; then
-    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+    run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$LSREGISTER" -f -R -trusted "$USER_APP" >/dev/null 2>&1 || true
 fi
 
 if [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then
-    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+    run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$USER_APP/Contents/MacOS/KeyKey" --register-input-source || true
-    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+    run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         /usr/bin/open -g "$USER_APP" --args --select-on-launch || true
-    sleep 0.5
-    launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "$CONSOLE_USER" \
+    /bin/sleep 0.5
+    run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$USER_APP/Contents/MacOS/KeyKey" --select-running || true
 fi
 
-rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
+/bin/rm -rf "$STAGING_DIR" >/dev/null 2>&1 || true
 exit 0

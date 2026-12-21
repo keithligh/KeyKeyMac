@@ -270,8 +270,9 @@ if [[ "$MAKE_PACKAGES" -eq 1 ]]; then
   cp -X "$ROOT_DIR/Packaging/macOS/scripts/preinstall" "$PKG_SCRIPTS/preinstall"
   cp -X "$ROOT_DIR/Packaging/macOS/scripts/postinstall" "$PKG_SCRIPTS/postinstall"
   chmod 755 "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall"
+  xattr -c "$PKG_ROOT/KeyKey.app.tgz" "$PKG_SCRIPTS/preinstall" "$PKG_SCRIPTS/postinstall" 2>/dev/null || true
 
-  pkgbuild \
+  COPYFILE_DISABLE=1 pkgbuild \
     --root "$PKG_ROOT" \
     --scripts "$PKG_SCRIPTS" \
     --install-location "/Library/Application Support/KeyKeyMac" \

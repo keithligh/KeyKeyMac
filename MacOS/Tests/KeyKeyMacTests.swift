@@ -1070,7 +1070,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1027", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1027 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1028", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1028 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -1231,6 +1231,40 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 swapOk = false
             }
             expect(swapOk, "S12: KeyKeyBundleDeployer atomically swaps existing target bundle via RENAME_SWAP without disappearance window")
+
+            // Upgrading an existing bundle locked with user UF_IMMUTABLE (Finder "Locked")
+            let staged3 = deployRoot.appendingPathComponent("stage3/KeyKey.app", isDirectory: true)
+            try? fm.createDirectory(at: staged3.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try? "v3".write(to: staged3.appendingPathComponent("Contents/marker.txt"), atomically: true, encoding: .utf8)
+            _ = Darwin.lchflags(target.path, UInt32(UF_IMMUTABLE))
+            var lockedSwapOk = false
+            do {
+                try KeyKeyBundleDeployer.deployBundleAtomically(stagedPath: staged3.path, targetPath: target.path)
+                let marker3 = try String(contentsOf: target.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+                lockedSwapOk = (marker3 == "v3")
+            } catch {
+                lockedSwapOk = false
+            }
+            _ = Darwin.lchflags(target.path, 0)
+            _ = Darwin.lchflags(staged3.path, 0)
+            expect(lockedSwapOk, "S12: KeyKeyBundleDeployer clears user-owned UF_IMMUTABLE flags and upgrades locked target bundle cleanly")
+
+            // Read-only parent directory must throw without disturbing existing target bundle
+            let staged4 = deployRoot.appendingPathComponent("stage4/KeyKey.app", isDirectory: true)
+            try? fm.createDirectory(at: staged4.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try? "v4".write(to: staged4.appendingPathComponent("Contents/marker.txt"), atomically: true, encoding: .utf8)
+            let parentDir = target.deletingLastPathComponent()
+            _ = Darwin.chmod(parentDir.path, 0o555)
+            var roRejected = false
+            do {
+                try KeyKeyBundleDeployer.deployBundleAtomically(stagedPath: staged4.path, targetPath: target.path)
+            } catch {
+                roRejected = true
+            }
+            _ = Darwin.chmod(parentDir.path, 0o755)
+            let preservedMarker = try? String(contentsOf: target.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+            expect(roRejected && preservedMarker == "v3",
+                   "S12: KeyKeyBundleDeployer rejects unwritable parent directory (chmod 555) without disturbing existing bundle")
         }
 
         // Non-destructive installer postinstall contract: never kill ExtensionKit KeyboardSettings or TextInput agents
@@ -1250,19 +1284,134 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && postinstallScript.contains("KeyKey.app.tgz")
                    && postinstallScript.contains("LEGACY_SYS_APP=\"/Library/Input Methods/KeyKey.app\""),
                    "S12: postinstall deploys KeyKey.app.tgz into $CONSOLE_HOME/Library/Input Methods (kUserDomain) and cleans legacy /Library/Input Methods/KeyKey.app")
-            expect(postinstallScript.contains("--deploy-bundle")
-                   && postinstallScript.contains("run_as_user \"$user\" \"$stage/KeyKey.app/Contents/MacOS/KeyKey\" --deploy-bundle")
+            expect(!postinstallScript.contains("/usr/bin/sudo")
+                   && !postinstallScript.contains("$stage/KeyKey.app/Contents/MacOS/KeyKey")
+                   && postinstallScript.contains("dscl -plist")
+                   && postinstallScript.contains("dsAttrTypeStandard:NFSHomeDirectory.0")
+                   && postinstallScript.contains("syscall(488")
+                   && postinstallScript.contains("_SC_NGROUPS_MAX")
+                   && postinstallScript.contains("(($lst[2] & 0777) | 0700)")
+                   && postinstallScript.contains("(($cst[2] & 0777) | 0700)")
+                   && !postinstallScript.contains("syscall(124, fileno($lfh), 0755)")
+                   && !postinstallScript.contains("syscall(124, fileno($cfh), 0755)")
                    && !postinstallScript.contains("chown")
                    && !postinstallScript.contains("rm -rf \"$USER_APP\"")
                    && postinstallScript.contains("com.apple.inputsources com.apple.HIToolbox")
                    && postinstallScript.contains("LEGACY_REMOVABLE")
                    && postinstallScript.contains("exit 1"),
-                   "S12: postinstall deploys as the console user (never root-executed/chowned), preserves bundles on failure, inspects both inputsources and HIToolbox domains for secondary-account migration, keeps legacy on unknown eligibility, and exits non-zero on failed deployment")
+                   "S12: postinstall uses SSV perl privilege drop (zero sudo, NGROUPS_MAX=16 clamped), preserves 0700 dir privacy on uid-0 heal, uses SYS_renameatx_np (zero ad-hoc staging binary execution), parses dscl -plist homes with spaces, never shell-chowns or deletes USER_APP on failure, inspects both inputsources and HIToolbox domains, keeps legacy on unknown eligibility, and exits non-zero on failed deployment")
             expect(postinstallScript.contains("--register-input-source")
                    && !postinstallScript.contains("--register-input-source --select")
                    && postinstallScript.contains("--select-on-launch")
                    && postinstallScript.contains("--select-running"),
                    "S12: postinstall separates --register-input-source from post-IMKServer --select-on-launch and --select-running")
+
+            // Live functional execution tests against the real Packaging/macOS/scripts/postinstall functions
+            let piRoot = URL(fileURLWithPath: tempUser).appendingPathComponent("PostinstallLiveTest", isDirectory: true)
+            let spacedHome = piRoot.appendingPathComponent("Studio SSD 陳大文/User Home", isDirectory: true)
+            let imDir = spacedHome.appendingPathComponent("Library/Input Methods", isDirectory: true)
+            let cachesDir = spacedHome.appendingPathComponent("Library/Caches", isDirectory: true)
+            let targetBundle = imDir.appendingPathComponent("KeyKey.app", isDirectory: true)
+            defer {
+                _ = Darwin.chmod(imDir.path, 0o755)
+                let unlock = Process()
+                unlock.executableURL = URL(fileURLWithPath: "/usr/bin/chflags")
+                unlock.arguments = ["-R", "nouchg", piRoot.path]
+                try? unlock.run()
+                unlock.waitUntilExit()
+                try? fm.removeItem(at: piRoot)
+            }
+            try? fm.createDirectory(at: spacedHome, withIntermediateDirectories: true)
+
+            func packDummyBundle(version: String, outTgz: URL) -> Bool {
+                let stageDir = piRoot.appendingPathComponent("pack_\(version)", isDirectory: true)
+                let macosDir = stageDir.appendingPathComponent("KeyKey.app/Contents/MacOS", isDirectory: true)
+                do {
+                    try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
+                    // Poisoned executable: if deploy_user_bundle ever executed the staged binary, it would exit 99.
+                    let execURL = macosDir.appendingPathComponent("KeyKey")
+                    try "#!/bin/sh\nexit 99\n".write(to: execURL, atomically: true, encoding: .utf8)
+                    _ = Darwin.chmod(execURL.path, 0o755)
+                    try version.write(to: stageDir.appendingPathComponent("KeyKey.app/Contents/marker.txt"), atomically: true, encoding: .utf8)
+                    let tarProc = Process()
+                    tarProc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                    tarProc.arguments = ["-czf", outTgz.path, "-C", stageDir.path, "KeyKey.app"]
+                    try tarProc.run()
+                    tarProc.waitUntilExit()
+                    return tarProc.terminationStatus == 0
+                } catch {
+                    return false
+                }
+            }
+
+            func runPostinstallSnippet(_ snippet: String, args: [String] = []) -> (Int32, String) {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+                proc.arguments = ["-c", snippet, "postinstall-test", postinstallURL.path] + args
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    return (proc.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+                } catch {
+                    return (-1, "\(error)")
+                }
+            }
+
+            let tgzV1 = piRoot.appendingPathComponent("v1.tgz")
+            let tgzV2 = piRoot.appendingPathComponent("v2.tgz")
+            let packedOk = packDummyBundle(version: "v1", outTgz: tgzV1) && packDummyBundle(version: "v2", outTgz: tgzV2)
+            expect(packedOk, "S12: created poisoned-executable v1/v2 KeyKey.app.tgz fixtures for live postinstall tests")
+
+            // 1. clamp_group_list deduplicates with primary GID first and caps at macOS NGROUPS_MAX (16)
+            let (grpRC, grpOut) = runPostinstallSnippet(
+                "KEYKEY_POSTINSTALL_SOURCE_ONLY=1 source \"$1\" && clamp_group_list 20 '80 20 12 61 79 80 81 98 701 33 100 204 250 395 398 399 400 401 402 403 404 405'"
+            )
+            let clampedGroups = grpOut.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+            expect(grpRC == 0 && clampedGroups.count == 16 && clampedGroups.first == "20" && Set(clampedGroups).count == 16,
+                   "S12: postinstall clamp_group_list deduplicates with primary GID first and caps to macOS NGROUPS_MAX=16 (rc=\(grpRC), count=\(clampedGroups.count), out=\(grpOut.trimmingCharacters(in: .whitespacesAndNewlines)))")
+
+            // 2. run_as_user sets HOME to spaced/CJK path and chdirs to / without /usr/bin/sudo
+            let (envRC, envOut) = runPostinstallSnippet(
+                "KEYKEY_POSTINSTALL_SOURCE_ONLY=1 source \"$1\" && run_as_user \"$(/usr/bin/id -un)\" \"$2\" /bin/sh -c 'printf \"%s|%s\" \"$HOME\" \"$PWD\"'",
+                args: [spacedHome.path]
+            )
+            expect(envRC == 0 && envOut == "\(spacedHome.path)|/",
+                   "S12: postinstall run_as_user sets spaced/CJK HOME and chdirs to / via SSV perl without sudo (rc=\(envRC), out=\(envOut))")
+
+            // 2. Fresh deploy_user_bundle succeeds on spaced/CJK home without executing poisoned staging binary
+            let (freshRC, freshOut) = runPostinstallSnippet(
+                "KEYKEY_POSTINSTALL_SOURCE_ONLY=1 source \"$1\" && deploy_user_bundle \"$(/usr/bin/id -un)\" \"$2\" \"$3\"",
+                args: [spacedHome.path, tgzV1.path]
+            )
+            let liveMarker1 = try? String(contentsOf: targetBundle.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+            expect(freshRC == 0 && liveMarker1 == "v1",
+                   "S12: postinstall deploy_user_bundle fresh-installs v1 on spaced/CJK home without executing staging KeyKey binary (rc=\(freshRC), out=\(freshOut))")
+
+            // 3. Upgrade deploy_user_bundle clears chflags uchg (UF_IMMUTABLE), swaps atomically to v2, and cleans caches stage
+            _ = Darwin.lchflags(targetBundle.path, UInt32(UF_IMMUTABLE))
+            let (upgRC, upgOut) = runPostinstallSnippet(
+                "KEYKEY_POSTINSTALL_SOURCE_ONLY=1 source \"$1\" && deploy_user_bundle \"$(/usr/bin/id -un)\" \"$2\" \"$3\"",
+                args: [spacedHome.path, tgzV2.path]
+            )
+            let liveMarker2 = try? String(contentsOf: targetBundle.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+            let lingeringStages = (try? fm.contentsOfDirectory(atPath: cachesDir.path))?.filter { $0.hasPrefix("com.keithli.KeyKey.stage.") } ?? []
+            expect(upgRC == 0 && liveMarker2 == "v2" && lingeringStages.isEmpty,
+                   "S12: postinstall deploy_user_bundle unlocks UF_IMMUTABLE v1, atomically swaps to v2, and cleans staging dirs (rc=\(upgRC), stages=\(lingeringStages), out=\(upgOut))")
+
+            // 4. Read-only Library/Input Methods (chmod 555) returns non-zero while leaving v2 untouched
+            _ = Darwin.chmod(imDir.path, 0o555)
+            let (roRC, _) = runPostinstallSnippet(
+                "KEYKEY_POSTINSTALL_SOURCE_ONLY=1 source \"$1\" && deploy_user_bundle \"$(/usr/bin/id -un)\" \"$2\" \"$3\"",
+                args: [spacedHome.path, tgzV1.path]
+            )
+            _ = Darwin.chmod(imDir.path, 0o755)
+            let preservedLiveV2 = try? String(contentsOf: targetBundle.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)
+            expect(roRC != 0 && preservedLiveV2 == "v2",
+                   "S12: postinstall deploy_user_bundle fails non-destructively on unwritable Input Methods (chmod 555) while preserving v2 (rc=\(roRC))")
         } else {
             expect(false, "S12: Packaging/macOS/scripts/postinstall readable at \(postinstallURL.path)")
         }
