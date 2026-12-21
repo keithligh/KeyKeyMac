@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.21-win11-2026", "S2: Lexicon version == 1.0.21-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.23-win11-2026", "S2: Lexicon version == 1.0.23-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -197,9 +197,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             "ReverseLookup-Cantonese-Jyutping"
         ], "S3: Reverse Lookup built-in order puts HK Cantonese first, Cangjie/5-Stroke/Bopomofo/Pinyin next, Jyutping LAST, and default disabled")
 
-        expect(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "zh-HK") == "首字母簡拼（實驗性，如 mgs → 唔該晒、jhy → 張學友）"
-               && KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "en") == "Initial abbreviations (Experimental, e.g. mgs → 唔該晒, jhy → 張學友)",
-               "S3: Cantonese experimental initial-abbreviations checkbox label matches v1.0.17 spec")
+        expect(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "zh-HK") == "首字母簡拼（如 mgs → 唔該晒、tst → 尖沙咀、dlc → 凍檸茶）"
+               && KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "en") == "Initial abbreviations (e.g. mgs → 唔該晒, tst → 尖沙咀, dlc → 凍檸茶)"
+               && KeyKeyLocalization.cantoneseMixedAbbrevLabel(lang: "zh-HK") == "首字母混拼（如 dunglc → 凍檸茶、gwongdw → 廣東話）"
+               && KeyKeyLocalization.cantoneseMixedAbbrevLabel(lang: "en") == "Mixed abbreviations (e.g. dunglc → 凍檸茶, gwongdw → 廣東話)",
+               "S3: Cantonese initial & mixed abbreviations checkbox labels match v1.0.22 spec")
 
         expect(KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "SmartCantonese") == "Cantonese"
                && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "Generic-cj5-hk-cin") == "Cantonese"
@@ -354,6 +356,82 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
 
         cDoc.setBool("EnablePhonologicalAbbreviations", false)
+        cDoc.setBool("EnableMixedPhonologicalAbbreviations", false)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        // v1.0.22 (1): Spoken-HK initial abbreviations (`FuzzyLazySounds = false`, `EnablePhonologicalAbbreviations = true`)
+        cDoc.setString("RomanizationScheme", "NewYale")
+        cDoc.setBool("FuzzyLazySounds", false)
+        cDoc.setBool("EnablePhonologicalAbbreviations", true)
+        cDoc.setBool("EnableMixedPhonologicalAbbreviations", false)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, sgInitial) = typeAsciiOV(session, "sg")
+        let sgIdx = sgInitial.candidates.firstIndex(of: "收工")
+        expect(sgIdx != nil,
+               "S4: v1.0.22 SmartCantonese (NewYale, abbrev=true) 'sg' surfaces '收工' on Page 1 (got \(sgInitial.candidates.prefix(8)))")
+        if let idx = sgIdx {
+            let pickKey: UInt32 = (idx == 9) ? UInt32(UInt8(ascii: "0")) : UInt32(UInt8(ascii: "1")) + UInt32(idx)
+            let sgCommit = session.handleOVKey(keyCode: pickKey, modifiers: 0)
+            expect(sgCommit.committedText == "收工", "S4: v1.0.22 selecting '收工' commits cleanly (got '\(sgCommit.committedText)')")
+            let (_, sgAfter) = typeAsciiOV(session, "sg")
+            expect(sgAfter.composingText == "收工" || sgAfter.candidates.first == "收工",
+                   "S4: v1.0.22 1-pick selection promotes '收工' to #1 for 'sg' (got '\(sgAfter.composingText)', \(sgAfter.candidates.prefix(4)))")
+        }
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        for (code, expectedPhrase) in [
+            ("tst", "尖沙咀"), ("ssp", "深水埗"), ("tko", "將軍澳"), ("tp", "大埔"),
+            ("lh", "你好"), ("dlc", "凍檸茶"), ("od", "我哋"), ("o'm", "外賣")
+        ] {
+            let (_, res) = typeAsciiOV(session, code)
+            expect(res.composingText == expectedPhrase || res.candidates.contains(expectedPhrase),
+                   "S4: v1.0.22 initial abbrev '\(code)' surfaces '\(expectedPhrase)' on Page 1 (got '\(res.composingText)', \(res.candidates.prefix(6)))")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        }
+
+        let (_, omRes) = typeAsciiOV(session, "om")
+        expect(omRes.composingText.count == 1
+               && (omRes.allCandidates.contains("庵") || omRes.allCandidates.contains("暗"))
+               && omRes.composingText != "外賣"
+               && !omRes.allCandidates.contains("外賣"),
+               "S4: v1.0.22 unseparated 'om' stays single-syllable (暗/庵) and never hijacks to '外賣' (got '\(omRes.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, fukV22) = typeAsciiOV(session, "fuk")
+        expect(fukV22.composingText.count == 1
+               && (fukV22.candidates.contains("服") || fukV22.candidates.contains("福"))
+               && fukV22.composingText != "返屋企",
+               "S4: v1.0.22 'fuk' stays single-char 服/福 (got '\(fukV22.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // v1.0.22 (2): Independent `EnableMixedPhonologicalAbbreviations = true` (`EnablePhonologicalAbbreviations = false`)
+        cDoc.setBool("EnablePhonologicalAbbreviations", false)
+        cDoc.setBool("EnableMixedPhonologicalAbbreviations", true)
+        try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, mixedMgs) = typeAsciiOV(session, "mgs")
+        expect(mixedMgs.composingText != "唔該晒" && !mixedMgs.allCandidates.contains("唔該晒"),
+               "S4: v1.0.22 independent mixed abbrev does NOT decode pure initial 'mgs' -> '唔該晒' (got '\(mixedMgs.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        for (code, expectedPhrase) in [
+            ("tsimst", "尖沙咀"), ("tstsui", "尖沙咀"),
+            ("dunglc", "凍檸茶"), ("dlcha", "凍檸茶"), ("dunglcha", "凍檸茶"),
+            ("gwongdw", "廣東話"), ("gwongdwaa", "廣東話"),
+            ("sfaan", "食飯")
+        ] {
+            let (_, res) = typeAsciiOV(session, code)
+            expect(res.composingText == expectedPhrase || res.candidates.contains(expectedPhrase),
+                   "S4: v1.0.22 mixed abbrev '\(code)' surfaces '\(expectedPhrase)' on Page 1 (got '\(res.composingText)', \(res.candidates.prefix(6)))")
+            _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        }
+
+        cDoc.setBool("EnablePhonologicalAbbreviations", false)
+        cDoc.setBool("EnableMixedPhonologicalAbbreviations", false)
         try? KeyKeyPlistStore.saveAtomic(path: cantoPlist, doc: cDoc)
         runtime.checkConfigStampsNow(signaled: true)
 
@@ -976,6 +1054,55 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         expect(KeyKeyPhraseBridge.getExclusionCount(dbPath: dbPath) == 1, "S10: Exclusion count == 1")
         expect(KeyKeyPhraseBridge.removeExclusion(dbPath: dbPath, phrase: "測試詞", reading: "ㄘㄜˋ,ㄕˋ,ㄘˊ"), "S10: Remove exclusion")
         expect(KeyKeyPhraseBridge.getExclusionCount(dbPath: dbPath) == 0, "S10: Exclusion count == 0 after remove")
+
+        // v1.0.23: Cross-runtime 40-byte KKEPOCH1 sidecar fast-skip, reload & corrupt-sidecar fail-open
+        let epochDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("kk_epoch_\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(atPath: epochDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: epochDir) }
+        let epochDbPath = KeyKeyPlistStore.resolveUserPhraseDbPath(userDir: epochDir)
+        let epochSidecarPath = epochDbPath + ".epoch"
+
+        let rtEpochA = KeyKeyRuntime(dataDir: dataDir, userDir: epochDir, localeOverride: "zh_HK")
+        let rtEpochB = KeyKeyRuntime(dataDir: dataDir, userDir: epochDir, localeOverride: "zh_HK")
+        if rtEpochA.isInitialized && rtEpochB.isInitialized {
+            expect(!rtEpochB.checkConfigStampsNow(signaled: false),
+                   "S10: v1.0.23 unchanged sibling poll fast-skips without spurious appearance reload")
+            expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: epochDbPath, phrase: "西多士測", reading: "newyale:sai,do,si,caak"),
+                   "S10: v1.0.23 PhraseBridge commit writes user DB + KKEPOCH1 sidecar")
+            let sidecarData = (try? Data(contentsOf: URL(fileURLWithPath: epochSidecarPath))) ?? Data()
+            let magicStr = String(data: sidecarData.prefix(8), encoding: .utf8) ?? ""
+            expect(sidecarData.count == 40 && magicStr == "KKEPOCH1",
+                   "S10: v1.0.23 SmartMandarinUserData.db.epoch is a 40-byte KKEPOCH1 record (bytes=\(sidecarData.count), magic='\(magicStr)')")
+
+            _ = rtEpochB.checkConfigStampsNow(signaled: false)
+            let sessB = rtEpochB.createSession()
+            sessB.activate()
+            let (_, phraseHit) = typeAsciiOV(sessB, "saidosicaak")
+            expect(phraseHit.composingText == "西多士測" || phraseHit.candidates.contains("西多士測"),
+                   "S10: v1.0.23 sibling runtime immediately reloads new PhraseBridge phrase via KKEPOCH1 sidecar (got '\(phraseHit.composingText)')")
+            _ = sessB.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+            // Corrupt & missing sidecar -> fail open to SqliteDb::open_readonly cleanly
+            expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: epochDbPath, phrase: "凍檸少甜", reading: "newyale:dung,ning,siu,tim"),
+                   "S10: v1.0.23 second PhraseBridge commit before corrupting sidecar")
+            try? Data(repeating: 0, count: 40).write(to: URL(fileURLWithPath: epochSidecarPath))
+            _ = rtEpochB.checkConfigStampsNow(signaled: false)
+            let (_, failOpenHit) = typeAsciiOV(sessB, "dungningsiutim")
+            expect(failOpenHit.composingText == "凍檸少甜" || failOpenHit.candidates.contains("凍檸少甜"),
+                   "S10: v1.0.23 corrupted KKEPOCH1 sidecar fails open to SqliteDb::open_readonly and still reloads phrase (got '\(failOpenHit.composingText)')")
+            _ = sessB.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+            expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: epochDbPath, phrase: "紅磡西多", reading: "newyale:hung,ham,sai,do"),
+                   "S10: v1.0.23 third PhraseBridge commit before removing sidecar")
+            try? FileManager.default.removeItem(atPath: epochSidecarPath)
+            _ = rtEpochB.checkConfigStampsNow(signaled: false)
+            let (_, missingOpenHit) = typeAsciiOV(sessB, "hunghamsaido")
+            expect(missingOpenHit.composingText == "紅磡西多" || missingOpenHit.candidates.contains("紅磡西多"),
+                   "S10: v1.0.23 missing KKEPOCH1 sidecar fails open to SqliteDb::open_readonly and still reloads phrase (got '\(missingOpenHit.composingText)')")
+            _ = sessB.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            sessB.deactivate()
+            _ = rtEpochA
+        }
     }
 
     // 11. 10,000 ms Reverse-Lookup Tooltip vs 750 ms Status Toast Lifecycle
@@ -1072,7 +1199,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1030", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1030 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1031", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1031 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -1498,10 +1625,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let prefsCoreSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsCore.swift"), encoding: .utf8)) ?? ""
         let prefsExtraSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsExtra.swift"), encoding: .utf8)) ?? ""
         expect(prefsStoreSrc.contains("\"EnablePhonologicalAbbreviations\"")
+               && prefsStoreSrc.contains("\"EnableMixedPhonologicalAbbreviations\"")
                && prefsStoreSrc.contains("cantoneseDoc.removeKey(\"EnableInitialAbbreviations\")")
                && prefsStoreSrc.contains("KeyKeyLocalization.defaultPhraseReadingMode")
                && prefsStoreSrc.contains("isRetiredCantoneseAbbrevReading"),
-               "S12: PreferencesStore binds EnablePhonologicalAbbreviations, removes legacy EnableInitialAbbreviations on save, defaults phrase mode from PrimaryInputMethod, and rejects 粵簡:/ca:")
+               "S12: PreferencesStore binds EnablePhonologicalAbbreviations + EnableMixedPhonologicalAbbreviations, removes legacy EnableInitialAbbreviations on save, defaults phrase mode from PrimaryInputMethod, and rejects 粵簡:/ca:")
         expect(prefsStoreSrc.contains("cjCharSet")
                && prefsStoreSrc.contains("simplexCharSet")
                && !prefsStoreSrc.contains("cjAllowNonBig5")
@@ -1569,7 +1697,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     && s.contains("1. OpenVanilla")
                     && s.contains("8b. NewYale")
                     && s.contains("9. WHATWG Encoding Standard")
-                    && s.contains("10. Explicitly Excluded")
+                    && s.contains("10. Spoken Hong Kong Cantonese Corpora")
+                    && s.contains("11. Explicitly Excluded")
                     && !s.contains("## ")
                     && !s.contains("**")
                     && !s.contains("```")
@@ -1592,7 +1721,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 }
             }
             expect(allRtfValid && zhHantHasLocalizedHeader,
-                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 10 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
+                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 11 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
             expect(allRtfAdaptiveColor,
                    "S12: All 4 License.rtf files encode dynamic System textColor (\\expandedcolortbl \\cname textColor;) so Installer.app NSTextView adapts cleanly to Light Mode, Dark Mode, and Print")
         } else {
@@ -2111,6 +2240,16 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
             expect(prefsStore.associatedPhrase == false && prefsStore.cjGeneration == 5,
                    "S14: Rapid back-to-back A->B->A deferred writes preserve latest requested state (assoc=\(prefsStore.associatedPhrase), gen=\(prefsStore.cjGeneration))")
+
+            // v1.0.22: PreferencesStore binds independent EnableMixedPhonologicalAbbreviations (default false)
+            prefsStore.loadAll()
+            let defaultMixedOff = !prefsStore.cantoMixedAbbrev
+            prefsStore.deferredBinding(\.cantoMixedAbbrev).wrappedValue = true
+            prefsStore.flushPendingViewActions()
+            let savedMixed = prefsStore.saveAll()
+            let reloadedMixed = PreferencesStore(userDir: prefsStore.userDir, dataDir: dataDir)
+            expect(defaultMixedOff && savedMixed && reloadedMixed.cantoMixedAbbrev && !reloadedMixed.cantoInitialAbbrev,
+                   "S14: v1.0.22 EnableMixedPhonologicalAbbreviations defaults false and persists independently of EnablePhonologicalAbbreviations")
 
             offscreenWin.contentView = nil
         }

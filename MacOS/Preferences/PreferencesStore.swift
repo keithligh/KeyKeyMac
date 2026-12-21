@@ -54,6 +54,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var cantoScheme: String = "NewYale"
     @Published public var cantoFuzzyLazy: Bool = false
     @Published public var cantoInitialAbbrev: Bool = false
+    @Published public var cantoMixedAbbrev: Bool = false
     @Published public var cantoSelKeys: String = "1234567890"
     @Published public var cantoSpaceCommitsFirst: Bool = true
     @Published public var cantoBufferSize: Int = 15
@@ -338,6 +339,7 @@ public final class PreferencesStore: ObservableObject {
         cantoScheme = cantoneseDoc.getString("RomanizationScheme", defaultValue: "NewYale")
         cantoFuzzyLazy = cantoneseDoc.getBool("FuzzyLazySounds", defaultValue: false)
         cantoInitialAbbrev = cantoneseDoc.getBool("EnablePhonologicalAbbreviations", defaultValue: false)
+        cantoMixedAbbrev = cantoneseDoc.getBool("EnableMixedPhonologicalAbbreviations", defaultValue: false)
         cantoSelKeys = cantoneseDoc.getString("CandidateSelectionKeys", defaultValue: "1234567890")
         cantoSpaceCommitsFirst = cantoneseDoc.getBool("UseSpaceAsFirstCandidateSelectionKey", defaultValue: true)
         cantoBufferSize = max(5, min(30, cantoneseDoc.getInt("ComposingTextBufferSize", defaultValue: 15)))
@@ -605,6 +607,7 @@ public final class PreferencesStore: ObservableObject {
         cantoneseDoc.setString("RomanizationScheme", cantoScheme)
         cantoneseDoc.setBool("FuzzyLazySounds", cantoFuzzyLazy)
         cantoneseDoc.setBool("EnablePhonologicalAbbreviations", cantoInitialAbbrev)
+        cantoneseDoc.setBool("EnableMixedPhonologicalAbbreviations", cantoMixedAbbrev)
         cantoneseDoc.removeKey("EnableInitialAbbreviations")
         cantoneseDoc.setString("CandidateSelectionKeys", cantoSelKeys)
         cantoneseDoc.setBool("UseSpaceAsFirstCandidateSelectionKey", cantoSpaceCommitsFirst)

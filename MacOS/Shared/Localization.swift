@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.21"
+    public static let appVersion = "1.0.23"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.21):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.23):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -99,9 +99,18 @@ public enum KeyKeyLocalization {
     public static func cantoneseInitialAbbrevLabel(lang: String) -> String {
         return t(
             lang,
-            zhHK: "首字母簡拼（實驗性，如 mgs → 唔該晒、jhy → 張學友）",
-            zhCN: "首字母简拼（实验性，如 mgs → 唔该晒、jhy → 张学友）",
-            en: "Initial abbreviations (Experimental, e.g. mgs → 唔該晒, jhy → 張學友)"
+            zhHK: "首字母簡拼（如 mgs → 唔該晒、tst → 尖沙咀、dlc → 凍檸茶）",
+            zhCN: "首字母简拼（如 mgs → 唔该晒、tst → 尖沙咀、dlc → 冻柠茶）",
+            en: "Initial abbreviations (e.g. mgs → 唔該晒, tst → 尖沙咀, dlc → 凍檸茶)"
+        )
+    }
+
+    public static func cantoneseMixedAbbrevLabel(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "首字母混拼（如 dunglc → 凍檸茶、gwongdw → 廣東話）",
+            zhCN: "首字母混拼（如 dunglc → 冻柠茶、gwongdw → 广东话）",
+            en: "Mixed abbreviations (e.g. dunglc → 凍檸茶, gwongdw → 廣東話)"
         )
     }
 

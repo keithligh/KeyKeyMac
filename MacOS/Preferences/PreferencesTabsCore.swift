@@ -163,6 +163,8 @@ struct CantoneseTabView: View {
 
                         Toggle(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: store.uiLang), isOn: store.deferredBinding(\.cantoInitialAbbrev))
 
+                        Toggle(KeyKeyLocalization.cantoneseMixedAbbrevLabel(lang: store.uiLang), isOn: store.deferredBinding(\.cantoMixedAbbrev))
+
                         Toggle(store.t("允許數字 1–6 輸入聲調", "允许数字 1–6 输入声调", "Allow Numeric Tone Input (1–6)"), isOn: store.deferredBinding(\.cantoNumericTones))
                     }
                     .padding(6)
