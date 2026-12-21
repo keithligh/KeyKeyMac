@@ -1064,6 +1064,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
         let rtEpochA = KeyKeyRuntime(dataDir: dataDir, userDir: epochDir, localeOverride: "zh_HK")
         let rtEpochB = KeyKeyRuntime(dataDir: dataDir, userDir: epochDir, localeOverride: "zh_HK")
+        expect(rtEpochA.isInitialized && rtEpochB.isInitialized,
+               "S10: v1.0.23/v1.0.24 epoch test runtimes initialized (A='\(rtEpochA.lastError)', B='\(rtEpochB.lastError)')")
         if rtEpochA.isInitialized && rtEpochB.isInitialized {
             expect(!rtEpochB.checkConfigStampsNow(signaled: false),
                    "S10: v1.0.23 unchanged sibling poll fast-skips without spurious appearance reload")
@@ -1100,6 +1102,29 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             expect(missingOpenHit.composingText == "紅磡西多" || missingOpenHit.candidates.contains("紅磡西多"),
                    "S10: v1.0.23 missing KKEPOCH1 sidecar fails open to SqliteDb::open_readonly and still reloads phrase (got '\(missingOpenHit.composingText)')")
             _ = sessB.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+            // v1.0.24: DbStorageStamp detects pre-upgrade / non-sidecar SQLite commits even when .epoch stays stale,
+            // then resumes zero-SQLite fast-skipping on subsequent unchanged polls.
+            expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: epochDbPath, phrase: "餐蛋治測", reading: "newyale:caan,daan,zi,caak"),
+                   "S10: v1.0.24 baseline PhraseBridge commit writes valid KKEPOCH1 sidecar")
+            _ = rtEpochB.checkConfigStampsNow(signaled: false)
+            let staleSidecar = (try? Data(contentsOf: URL(fileURLWithPath: epochSidecarPath))) ?? Data()
+            expect(staleSidecar.count == 40,
+                   "S10: v1.0.24 captured 40-byte baseline KKEPOCH1 sidecar (bytes=\(staleSidecar.count))")
+            Thread.sleep(forTimeInterval: 0.03)
+            expect(KeyKeyPhraseBridge.addOrUpdate(dbPath: epochDbPath, phrase: "咖央西多", reading: "newyale:gaa,joeng,sai,do"),
+                   "S10: v1.0.24 subsequent SQLite commit advances user DB")
+            try? staleSidecar.write(to: URL(fileURLWithPath: epochSidecarPath))
+            expect((try? Data(contentsOf: URL(fileURLWithPath: epochSidecarPath))) == staleSidecar,
+                   "S10: v1.0.24 restored stale KKEPOCH1 sidecar to simulate pre-upgrade non-sidecar writer")
+            _ = rtEpochB.checkConfigStampsNow(signaled: false)
+            let (_, staleSidecarHit) = typeAsciiOV(sessB, "gaajoengsaido")
+            expect(staleSidecarHit.composingText == "咖央西多" || staleSidecarHit.candidates.contains("咖央西多"),
+                   "S10: v1.0.24 DbStorageStamp reloads new phrase despite stale KKEPOCH1 sidecar (got '\(staleSidecarHit.composingText)')")
+            _ = sessB.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            expect(!rtEpochB.checkConfigStampsNow(signaled: false),
+                   "S10: v1.0.24 subsequent unchanged poll resumes fast-skipping with older KKEPOCH1 sidecar")
+
             sessB.deactivate()
             _ = rtEpochA
         }
@@ -1199,7 +1224,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1031", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1031 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1032", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1032 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
