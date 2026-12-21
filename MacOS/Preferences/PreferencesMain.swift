@@ -102,11 +102,13 @@ struct PreferencesRootView: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button(store.t("套用", "应用", "Apply")) {
+                    store.flushPendingViewActions()
                     _ = store.saveAll()
                 }
                 .disabled(!store.isDirty)
 
                 Button(store.t("確定", "确定", "OK")) {
+                    store.flushPendingViewActions()
                     if store.isDirty {
                         if store.saveAll() {
                             onClose()

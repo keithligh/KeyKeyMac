@@ -161,6 +161,8 @@ public final class PreferencesStore: ObservableObject {
     private var tradDoc = KeyKeyPlistDocument()
     private var genericDocs: [String: KeyKeyPlistDocument] = [:]
     private var suppressDirty = false
+    private var pendingViewActions: [@MainActor (PreferencesStore) -> Void] = []
+    private var isViewActionFlushScheduled = false
     private var updateTask: Task<Void, Never>?
 
     public init(userDir: String? = nil, dataDir: String? = nil) {
@@ -182,12 +184,27 @@ public final class PreferencesStore: ObservableObject {
         }
     }
 
-    /// Defers an ObservableObject mutation out of SwiftUI's active view-update transaction so
-    /// AppKit-backed controls never emit "Publishing changes from within view updates is not allowed".
+    /// Enqueues an ObservableObject mutation out of SwiftUI's active view-update transaction so
+    /// AppKit-backed controls never emit "Publishing changes from within view updates is not allowed",
+    /// while keeping actions FIFO-drainable via `flushPendingViewActions()` before `OK`/`Apply`/`saveAll`.
     public func deferViewAction(_ action: @escaping @MainActor (PreferencesStore) -> Void) {
+        pendingViewActions.append(action)
+        guard !isViewActionFlushScheduled else { return }
+        isViewActionFlushScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            action(self)
+            self?.flushPendingViewActions()
+        }
+    }
+
+    /// Synchronously drains all queued deferred view actions in FIFO order.
+    public func flushPendingViewActions() {
+        isViewActionFlushScheduled = false
+        while !pendingViewActions.isEmpty {
+            let batch = pendingViewActions
+            pendingViewActions.removeAll()
+            for action in batch {
+                action(self)
+            }
         }
     }
 
@@ -199,21 +216,22 @@ public final class PreferencesStore: ObservableObject {
         Binding(
             get: { self[keyPath: keyPath] },
             set: { [weak self] newValue in
-                guard let self, self[keyPath: keyPath] != newValue else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self[keyPath: keyPath] != newValue else { return }
-                    self[keyPath: keyPath] = newValue
+                guard let self else { return }
+                self.deferViewAction { st in
+                    guard st[keyPath: keyPath] != newValue else { return }
+                    st[keyPath: keyPath] = newValue
                     if marksDirty {
-                        self.markDirty()
+                        st.markDirty()
                     }
-                    afterSet?(self, newValue)
+                    afterSet?(st, newValue)
                 }
             }
         )
     }
 
     /// Keeps NSTextField string storage synchronous (preserving live IME marked-text and caret)
-    /// while deferring secondary `isDirty` / autofill publishes out of the active update pass.
+    /// while routing secondary `isDirty` / autofill publishes through `deferViewAction` so
+    /// synchronous `OK`/`Apply`/`saveAll` flushes never miss a final text commit.
     public func textFieldBinding(
         _ keyPath: ReferenceWritableKeyPath<PreferencesStore, String>,
         transform: ((String) -> String)? = nil,
@@ -228,12 +246,11 @@ public final class PreferencesStore: ObservableObject {
                 guard self[keyPath: keyPath] != newValue else { return }
                 self[keyPath: keyPath] = newValue
                 if marksDirty || afterSetDeferred != nil {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                    self.deferViewAction { st in
                         if marksDirty {
-                            self.markDirty()
+                            st.markDirty()
                         }
-                        afterSetDeferred?(self, newValue)
+                        afterSetDeferred?(st, newValue)
                     }
                 }
             }
@@ -256,6 +273,8 @@ public final class PreferencesStore: ObservableObject {
     }
 
     public func loadAll() {
+        pendingViewActions.removeAll()
+        isViewActionFlushScheduled = false
         suppressDirty = true
         defer { suppressDirty = false }
 
@@ -383,6 +402,7 @@ public final class PreferencesStore: ObservableObject {
     /// Synchronizes Tab 4 (Cangjie/Quick) and Tab 5 (Generic) through `genericDocs` as SSOT
     /// whenever the user switches tabs so edits in one tab never clobber edits in the other.
     public func selectTab(_ next: PreferencesTab) {
+        flushPendingViewActions()
         if activeTab == .cangjie {
             commitCangjieSimplexToDocs()
         } else if activeTab == .generic {
@@ -517,6 +537,7 @@ public final class PreferencesStore: ObservableObject {
 
     @discardableResult
     public func saveAll() -> Bool {
+        flushPendingViewActions()
         saveErrorMessage = ""
         if activeTab == .cangjie {
             commitCangjieSimplexToDocs()

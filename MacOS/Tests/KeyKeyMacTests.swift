@@ -1072,7 +1072,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1029", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1029 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1030", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1030 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2075,6 +2075,42 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && toggledOnPublishCount >= 1
                    && itemAppendPublishCount >= 1,
                    "S14: Value-type KeyKeyCannedCategory mutations fire objectWillChange even when isDirty is already true (togglePub=\(toggledOnPublishCount), itemPub=\(itemAppendPublishCount))")
+
+            // CodeRabbit major: final TextField commit followed synchronously by OK (before main-queue drain) must flush markDirty & persist
+            prefsStore.loadAll()
+            let selKeysBinding = prefsStore.textFieldBinding(\.cantoSelKeys)
+            selKeysBinding.wrappedValue = "123456789"
+            let dirtyBeforeFlush = prefsStore.isDirty
+            prefsStore.flushPendingViewActions()
+            let dirtyAfterFlush = prefsStore.isDirty
+            let okSaved = dirtyAfterFlush ? prefsStore.saveAll() : false
+            let reloadedAfterOk = PreferencesStore(userDir: prefsStore.userDir, dataDir: dataDir)
+            expect(!dirtyBeforeFlush
+                   && dirtyAfterFlush
+                   && okSaved
+                   && !prefsStore.isDirty
+                   && reloadedAfterOk.cantoSelKeys == "123456789",
+                   "S14: Synchronous flushPendingViewActions before OK marks TextField edit dirty and saves to disk (before=\(dirtyBeforeFlush), after=\(dirtyAfterFlush), saved=\(okSaved), persisted=\(reloadedAfterOk.cantoSelKeys))")
+
+            // Cancel / loadAll must discard un-drained pending view actions so next RunLoop turn never re-dirties
+            let cancelBinding = prefsStore.deferredBinding(\.associatedPhrase)
+            cancelBinding.wrappedValue = true
+            prefsStore.loadAll()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+            expect(!prefsStore.associatedPhrase && !prefsStore.isDirty,
+                   "S14: loadAll() discards un-drained pending view actions on Cancel (assoc=\(prefsStore.associatedPhrase), dirty=\(prefsStore.isDirty))")
+
+            // CodeRabbit minor: back-to-back A -> B -> A writes before queue drain must preserve latest value A
+            prefsStore.loadAll()
+            let rapidAssoc = prefsStore.deferredBinding(\.associatedPhrase)
+            rapidAssoc.wrappedValue = true
+            rapidAssoc.wrappedValue = false
+            prefsStore.deferViewAction { $0.switchCangjieGeneration(to: 3) }
+            prefsStore.deferViewAction { $0.switchCangjieGeneration(to: 5) }
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+            expect(prefsStore.associatedPhrase == false && prefsStore.cjGeneration == 5,
+                   "S14: Rapid back-to-back A->B->A deferred writes preserve latest requested state (assoc=\(prefsStore.associatedPhrase), gen=\(prefsStore.cjGeneration))")
 
             offscreenWin.contentView = nil
         }

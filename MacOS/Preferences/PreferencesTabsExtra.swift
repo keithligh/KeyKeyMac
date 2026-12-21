@@ -27,8 +27,9 @@ struct CandidateColorPickerRow: View {
             Picker(label, selection: Binding(
                 get: { pickerSelection },
                 set: { newVal in
-                    guard newVal != "__custom_active__", store[keyPath: keyPath] != newVal else { return }
+                    guard newVal != "__custom_active__" else { return }
                     store.deferViewAction { st in
+                        guard st[keyPath: keyPath] != newVal else { return }
                         st[keyPath: keyPath] = newVal
                         st.markDirty()
                     }
@@ -47,9 +48,9 @@ struct CandidateColorPickerRow: View {
                 selection: Binding<Color>(
                     get: { Color(nsColor: parsedColor ?? fallbackColor) },
                     set: { newColor in
-                        guard let hex = KeyKeyThemePalette.formatHexColor(NSColor(newColor)),
-                              store[keyPath: keyPath] != hex else { return }
+                        guard let hex = KeyKeyThemePalette.formatHexColor(NSColor(newColor)) else { return }
                         store.deferViewAction { st in
+                            guard st[keyPath: keyPath] != hex else { return }
                             st[keyPath: keyPath] = hex
                             st.markDirty()
                         }
@@ -240,9 +241,9 @@ struct PhrasesTabView: View {
             List(filteredPhrases, selection: Binding(
                 get: { store.selectedPhrase?.id },
                 set: { id in
-                    guard store.selectedPhrase?.id != id else { return }
                     let snapshot = filteredPhrases
                     store.deferViewAction { st in
+                        guard st.selectedPhrase?.id != id else { return }
                         st.selectedPhrase = snapshot.first(where: { $0.id == id })
                     }
                 }
@@ -397,8 +398,9 @@ struct SnippetsTabView: View {
                 List(Array(allCategories.enumerated()), id: \.offset, selection: Binding<Int?>(
                     get: { store.selectedSnippetIndex },
                     set: { v in
-                        guard let v, v != store.selectedSnippetIndex else { return }
+                        guard let v else { return }
                         store.deferViewAction { st in
+                            guard v != st.selectedSnippetIndex else { return }
                             st.selectedSnippetIndex = v
                             st.selectedSnippetItemIdx = nil
                         }
@@ -444,10 +446,11 @@ struct SnippetsTabView: View {
                         Toggle(store.t("符號按鈕格線顯示", "符号按钮网格显示", "Symbol Button Grid"), isOn: Binding(
                             get: { cat.isButtonList },
                             set: { val in
-                                guard !cat.isBuiltIn, cat.isButtonList != val else { return }
+                                guard !cat.isBuiltIn else { return }
                                 let idx = store.selectedSnippetIndex
                                 store.deferViewAction { st in
-                                    guard idx < st.userCannedCategories.count else { return }
+                                    guard idx < st.userCannedCategories.count,
+                                          st.userCannedCategories[idx].isButtonList != val else { return }
                                     st.userCannedCategories[idx].isButtonList = val
                                     st.markDirty()
                                 }

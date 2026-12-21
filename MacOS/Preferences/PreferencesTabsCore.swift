@@ -57,8 +57,8 @@ struct GeneralTabView: View {
                             Toggle(row.displayName, isOn: Binding(
                                 get: { row.enabled },
                                 set: { enabled in
-                                    guard row.enabled != enabled else { return }
-                                    store.deferViewAction { $0.setModuleEnabled(id: row.id, enabled: enabled) }
+                                    let moduleId = row.id
+                                    store.deferViewAction { $0.setModuleEnabled(id: moduleId, enabled: enabled) }
                                 }
                             ))
                         }
@@ -275,7 +275,6 @@ struct CangjieSimplexTabView: View {
                 Picker(store.t("倉頡 / 速成世代：", "仓颉 / 速成世代：", "Cangjie / Quick Generation:"), selection: Binding(
                     get: { store.cjGeneration },
                     set: { newGen in
-                        guard newGen != store.cjGeneration else { return }
                         store.deferViewAction { $0.switchCangjieGeneration(to: newGen) }
                     }
                 )) {
@@ -336,7 +335,7 @@ struct GenericTabView: View {
                 List(store.genericModules, id: \.moduleId, selection: Binding<String?>(
                     get: { store.selectedGenericId },
                     set: { id in
-                        guard let id, id != store.selectedGenericId else { return }
+                        guard let id else { return }
                         store.deferViewAction { $0.selectGenericModule(id) }
                     }
                 )) { mod in
