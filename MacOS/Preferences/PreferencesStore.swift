@@ -106,6 +106,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var genSpaceFirst: Bool = false
     @Published public var genMatchOne: String = "?"
     @Published public var genMatchMore: String = "*"
+    @Published public var genStroke5Uiojkl: Bool = false
     @Published public var genStroke5Numpad: Bool = false
 
     // Tab 6: Appearance
@@ -498,6 +499,7 @@ public final class PreferencesStore: ObservableObject {
         genSpaceFirst = doc.getBool("UseSpaceAsFirstCandidateSelectionKey", defaultValue: false)
         genMatchOne = doc.getString("MatchOneChar", defaultValue: "?")
         genMatchMore = doc.getString("MatchZeroOrMoreChar", defaultValue: "*")
+        genStroke5Uiojkl = isSelectedGenericStroke5 ? doc.getBool("UseUiojklStrokeKeys", defaultValue: false) : false
         genStroke5Numpad = isSelectedGenericStroke5 ? doc.getBool("UseNumpadStrokeKeys", defaultValue: false) : false
     }
 
@@ -514,8 +516,10 @@ public final class PreferencesStore: ObservableObject {
         doc.setString("MatchZeroOrMoreChar", genMatchMore)
         // Strictly scoped to Generic-stroke5-cin ONLY
         if isSelectedGenericStroke5 {
+            doc.setBool("UseUiojklStrokeKeys", genStroke5Uiojkl)
             doc.setBool("UseNumpadStrokeKeys", genStroke5Numpad)
         } else {
+            doc.removeKey("UseUiojklStrokeKeys")
             doc.removeKey("UseNumpadStrokeKeys")
         }
     }
@@ -639,6 +643,7 @@ public final class PreferencesStore: ObservableObject {
 
             for (modId, doc) in genericDocs {
                 if modId.caseInsensitiveCompare("Generic-stroke5-cin") != .orderedSame {
+                    doc.removeKey("UseUiojklStrokeKeys")
                     doc.removeKey("UseNumpadStrokeKeys")
                 }
                 try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: modId), doc: doc)

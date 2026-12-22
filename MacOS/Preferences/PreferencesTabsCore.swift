@@ -312,6 +312,10 @@ struct CangjieSimplexTabView: View {
                         Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: store.deferredBinding(\.simplexClearOnError))
                         PunctuationStylePicker(store: store, selection: store.deferredBinding(\.simplexPunctStyle))
                         CharacterSetPicker(store: store, selection: store.deferredBinding(\.simplexCharSet))
+                        Toggle(
+                            store.t("啟用聯想詞（選字後按 Shift + 1–9 選詞）", "启用联想词（选字后按 Shift + 1–9 选词）", "Enable Associated Phrases (Shift + 1–9)"),
+                            isOn: store.deferredBinding(\.associatedPhrase)
+                        )
                     }
                     .padding(6)
                 }
@@ -391,15 +395,41 @@ struct GenericTabView: View {
 
                     // STRICTLY SCOPED TO `Generic-stroke5-cin` ONLY — Placed ABOVE THE FOLD!
                     if store.isSelectedGenericStroke5 {
-                        GroupBox(store.t("G6 數字鍵盤單手筆畫模式（五筆畫專用）", "G6 数字键盘单手笔画模式（五笔画专用）", "G6 One-Handed Numpad Mode (5-Stroke Only)")) {
+                        Text(store.t(
+                            "內建香港五筆畫表格，支援標準 hspnz、粵語順手 wsadz，以及右側字母鍵 macOS jklui（預設）或六碼／T5 uiojkl 模式與數字小鍵盤單手模式。",
+                            "内置香港五笔画码表，支持标准 hspnz、粤语顺手 wsadz，以及右侧字母键 macOS jklui（默认）或六码／T5 uiojkl 模式与数字小键盘单手模式。",
+                            "Built-in Hong Kong 5-Stroke table supporting hspnz, Cantonese wsadz, right-hand macOS jklui (default) or G6/T5 uiojkl mode, plus G6 one-handed Numpad mode below."
+                        ))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        GroupBox(store.t("五筆畫鍵位與小鍵盤模式", "五笔画键位与小键盘模式", "5-Stroke Keymap & Numpad Options")) {
                             VStack(alignment: .leading, spacing: 6) {
+                                Toggle(
+                                    store.t("右側字母鍵改用 UIOJKL 模式（六碼／T5 筆畫）", "右侧字母键改用 UIOJKL 模式（六码／T5 笔画）", "Use UIOJKL right-hand layout (G6 / T5 style)"),
+                                    isOn: store.deferredBinding(\.genStroke5Uiojkl)
+                                )
+                                .fontWeight(.medium)
+
+                                Text(store.t(
+                                    "啟用後：U I O J K = 一 丨 丿 丶 乛 · L = * 萬用（未勾選時預設為 macOS JKLUIO：J K L U I = 一 丨 丿 丶 乛 · O = * 萬用；標準 hspnz 與 wsadz 均維持不變）。",
+                                    "启用后：U I O J K = 一 丨 丿 丶 乛 · L = * 万用（未勾选时默认为 macOS JKLUIO：J K L U I = 一 丨 丿 丶 乛 · O = * 万用；标准 hspnz 与 wsadz 均维持不变）。",
+                                    "When enabled: U I O J K = 一 丨 丿 丶 乛 · L = * wildcard (default unchecked uses macOS JKLUIO: J K L U I = 一 丨 丿 丶 乛 · O = * wildcard; hspnz & wsadz stay active)."
+                                ))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                                Divider()
+
                                 Toggle(store.t("啟用 G6 數字鍵盤單手操作 (NumPad 78945)", "启用 G6 数字键盘单手操作 (NumPad 78945)", "Enable G6 One-Handed Numpad Stroke Keys (NumPad 78945)"), isOn: store.deferredBinding(\.genStroke5Numpad))
                                 .fontWeight(.medium)
 
                                 Text(store.t(
-                                    "鍵位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊萬用字元  .=刪除/解鎖  0=鎖定候選（再按 1–9 選字）  +/*=下頁  -/÷=上頁  Enter=送出。\n字母區同時支援 hspnz、wsadz 與蘋果 jklui+o。",
-                                    "键位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊通配符  .=删除/解锁  0=锁定候选（再按 1–9 选字）  +/*=下页  -/÷=上页  Enter=送出。\n字母区同时支持 hspnz、wsadz 与苹果 jklui+o。",
-                                    "Keys: 7=一  8=丨  9=丿  4=丶  5=乛  6=＊ wildcard  .=Delete/Unlock  0=Lock list for 1–9  +/*=Next  -/÷=Prev  Enter=Commit.\nMain keyboard simultaneously supports hspnz, wsadz, and Apple jklui+o."
+                                    "鍵位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊萬用字元  .=刪除/解鎖  0=鎖定候選（再按 1–9 選字）  +/*=下頁  -/÷=上頁  Enter=送出。\n字母區同時支援 hspnz、wsadz，以及預設 macOS jklui+o 或上方六碼／T5 uiojkl。",
+                                    "键位：7=一  8=丨  9=丿  4=丶  5=乛  6=＊通配符  .=删除/解锁  0=锁定候选（再按 1–9 选字）  +/*=下页  -/÷=上页  Enter=送出。\n字母区同时支持 hspnz、wsadz，以及默认 macOS jklui+o 或上方六码／T5 uiojkl。",
+                                    "Keys: 7=一  8=丨  9=丿  4=丶  5=乛  6=＊ wildcard  .=Delete/Unlock  0=Lock list for 1–9  +/*=Next  -/÷=Prev  Enter=Commit.\nMain keyboard simultaneously supports hspnz, wsadz, and default macOS jklui+o or opt-in G6/T5 uiojkl above."
                                 ))
                                 .font(.caption)
                                 .foregroundColor(.secondary)

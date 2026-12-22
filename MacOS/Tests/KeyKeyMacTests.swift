@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.23-win11-2026", "S2: Lexicon version == 1.0.23-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.25-win11-2026", "S2: Lexicon version == 1.0.25-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -462,6 +462,45 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let shift1Pick = session.handleOVKey(keyCode: UInt32(UInt8(ascii: "!")), modifiers: UInt32(KK_MOD_SHIFT))
         expect(shift1Pick.handled && shift1Pick.committedText == "該",
                "S4: AssociatedPhrase Shift+1 commits #1 continuation '該' (got '\(shift1Pick.committedText)')")
+
+        // v1.0.25: Unified Cantonese + written Traditional Chinese `associated_phrases` (up to 72 tails/head,
+        // zero unsolicited popup profanity leaks) across Cangjie (`我` -> `哋`/`們`/`國`, `問` -> `題`/`卷`/`答`/`候`)
+        let assocProfanitySubstrs = [
+            "撚", "鳩", "柒", "屌", "閪", "尻", "𨳒", "𨳊", "𨶙", "𨳍", "𠳖",
+            "老母", "老豆", "老竇", "仆街", "冚家", "死未", "戇", "蠢冇",
+            "他媽", "媽的", "靠北", "死開", "去死"
+        ]
+        expect(runtime.setPrimaryInputMethod("Generic-cj-cin"), "S4: v1.0.25 switch to Generic-cj-cin for unified AssociatedPhrase test")
+        let cjAssocSess = runtime.createSession()
+        cjAssocSess.activate()
+        _ = typeAsciiOV(cjAssocSess, "hqi")
+        let woPanel = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+        let woCommit = (woPanel.committedText == "我")
+            ? woPanel
+            : cjAssocSess.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+        let woProfanity = woCommit.allCandidates.filter { cand in assocProfanitySubstrs.contains(where: { cand.contains($0) }) }
+        expect(woCommit.committedText == "我"
+               && woCommit.candidateVisible
+               && woCommit.candidates.contains("哋")
+               && woCommit.candidates.contains("們")
+               && woCommit.allCandidates.contains("國")
+               && woCommit.allCandidates.count > 24
+               && woProfanity.isEmpty,
+               "S4: v1.0.25 committing '我' surfaces both '哋' and '們' on Page 1, '國' in full list (count=\(woCommit.allCandidates.count)), with zero profanity leaks (page1=\(woCommit.candidates.prefix(9)), leaks=\(woProfanity))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        _ = typeAsciiOV(cjAssocSess, "anr")
+        let wenCommit = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+        let wenProfanity = wenCommit.allCandidates.filter { cand in assocProfanitySubstrs.contains(where: { cand.contains($0) }) }
+        let wenExpected = ["題", "卷", "答", "候"]
+        expect(wenCommit.committedText == "問"
+               && wenCommit.candidateVisible
+               && wenExpected.allSatisfy { wenCommit.allCandidates.contains($0) }
+               && wenProfanity.isEmpty,
+               "S4: v1.0.25 committing '問' surfaces 題/卷/答/候 with zero profanity leaks (page1=\(wenCommit.candidates.prefix(9)), leaks=\(wenProfanity))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+        cjAssocSess.deactivate()
+        expect(runtime.setPrimaryInputMethod("SmartCantonese"), "S4: v1.0.25 switch back to SmartCantonese")
 
         gDocS4.setArray("ActivatedAroundFilters", [])
         try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4)
@@ -975,13 +1014,15 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let st5Plist = KeyKeyPlistStore.pathForModule(userDir: tempUser, moduleSuffix: "Generic-stroke5-cin")
         let st5Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-stroke5-cin")
         expect(st5Doc.getBool("UseNumpadStrokeKeys", defaultValue: true) == false, "S8: Default Generic-stroke5-cin plist seeds UseNumpadStrokeKeys = false")
+        expect(st5Doc.getBool("UseUiojklStrokeKeys", defaultValue: true) == false, "S8: v1.0.25 Default Generic-stroke5-cin plist seeds UseUiojklStrokeKeys = false")
         st5Doc.setBool("UseNumpadStrokeKeys", true)
         try? KeyKeyPlistStore.saveAtomic(path: st5Plist, doc: st5Doc)
         runtime.checkConfigStampsNow(signaled: true)
 
-        // Verify CinHelper never writes UseNumpadStrokeKeys to non-stroke5 tables
+        // Verify CinHelper never writes UseNumpadStrokeKeys / UseUiojklStrokeKeys to non-stroke5 tables
         let cjDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: tempUser, moduleId: "Generic-cj-cin")
-        expect(!cjDoc.hasKey("UseNumpadStrokeKeys"), "S8: Generic-cj-cin plist does NOT contain UseNumpadStrokeKeys")
+        expect(!cjDoc.hasKey("UseNumpadStrokeKeys") && !cjDoc.hasKey("UseUiojklStrokeKeys"),
+               "S8: Generic-cj-cin plist does NOT contain UseNumpadStrokeKeys or UseUiojklStrokeKeys")
 
         // Type `9786577` on physical macOS Numpad (`92,89,91,88,87,89,89`) -> wildcard matches 香!
         let seq: [(UInt16, String)] = [(92, "9"), (89, "7"), (91, "8"), (88, "6"), (87, "5"), (89, "7"), (89, "7")]
@@ -1003,6 +1044,50 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         let delRes = session.handleMacKey(MacKeyInput(keyCode: 65, characters: "."))
         expect(delRes.handled && delRes.composingText == "丿一丨＊乛一", "S8: G6 Numpad '.' deletes last stroke in live compose")
         _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // v1.0.25: Opt-in Hong Kong Windows 六碼／T5 UIOJKL right-hand mode (`UseUiojklStrokeKeys = true`)
+        st5Doc.setBool("UseUiojklStrokeKeys", true)
+        st5Doc.setBool("UseNumpadStrokeKeys", false)
+        st5Doc.setString("MatchZeroOrMoreChar", "*")
+        try? KeyKeyPlistStore.saveAtomic(path: st5Plist, doc: st5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let (_, ojSnap) = typeAsciiOV(session, "oj")
+        expect(ojSnap.composingText == "丿丶" && ojSnap.candidates.contains("人"),
+               "S8: v1.0.25 UIOJKL 'oj' shows preedit '丿丶' with '人' (got '\(ojSnap.composingText)', \(ojSnap.candidates.prefix(5)))")
+        let ojCommit = session.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+        expect(ojCommit.handled && ojCommit.committedText == "人",
+               "S8: v1.0.25 UIOJKL 'oj' + Space commits '人' (got '\(ojCommit.committedText)')")
+
+        let (_, ojlkSnap) = typeAsciiOV(session, "ojlk")
+        expect(ojlkSnap.composingText == "丿丶＊乛"
+               && ojlkSnap.candidates.contains("今")
+               && ojlkSnap.candidates.contains("兮"),
+               "S8: v1.0.25 UIOJKL 'ojlk' shows preedit '丿丶＊乛' and surfaces '今'/'兮' (got '\(ojlkSnap.composingText)', \(ojlkSnap.candidates.prefix(6)))")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let (_, ouilkuuSnap) = typeAsciiOV(session, "ouilkuu")
+        expect(ouilkuuSnap.composingText == "丿一丨＊乛一一"
+               && ouilkuuSnap.candidates.contains("香"),
+               "S8: v1.0.25 UIOJKL 'ouilkuu' matches G6 Numpad 9786577 ('丿一丨＊乛一一' -> '香', got '\(ouilkuuSnap.composingText)')")
+        _ = session.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // Clearing MatchZeroOrMoreChar must pass idle 'l' through without falling back to '丿'
+        st5Doc.setString("MatchZeroOrMoreChar", "")
+        try? KeyKeyPlistStore.saveAtomic(path: st5Plist, doc: st5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+        let lEv = MacKeyInput(keyCode: 0x25, characters: "l")
+        let lProbed = session.testMacKey(lEv)
+        let lHandled = session.handleMacKey(lEv)
+        expect(!lProbed && !lHandled.handled && lHandled.composingText.isEmpty,
+               "S8: v1.0.25 UIOJKL with empty MatchZeroOrMoreChar passes idle 'l' through without falling back to '丿' (probed=\(lProbed), handled=\(lHandled.handled), comp='\(lHandled.composingText)')")
+
+        st5Doc.setBool("UseUiojklStrokeKeys", false)
+        st5Doc.setBool("UseNumpadStrokeKeys", false)
+        st5Doc.setString("MatchZeroOrMoreChar", "*")
+        try? KeyKeyPlistStore.saveAtomic(path: st5Plist, doc: st5Doc)
+        runtime.checkConfigStampsNow(signaled: true)
+
         session.deactivate()
     }
 
@@ -1224,7 +1309,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1032", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1032 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1033", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1033 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2275,6 +2360,32 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             let reloadedMixed = PreferencesStore(userDir: prefsStore.userDir, dataDir: dataDir)
             expect(defaultMixedOff && savedMixed && reloadedMixed.cantoMixedAbbrev && !reloadedMixed.cantoInitialAbbrev,
                    "S14: v1.0.22 EnableMixedPhonologicalAbbreviations defaults false and persists independently of EnablePhonologicalAbbreviations")
+
+            // v1.0.25: PreferencesStore binds UseUiojklStrokeKeys strictly on Generic-stroke5-cin and mirrors AssociatedPhrase cleanly
+            prefsStore.loadAll()
+            prefsStore.selectTab(.generic)
+            prefsStore.selectGenericModule("Generic-stroke5-cin")
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let defaultUiojklOff = !prefsStore.genStroke5Uiojkl
+            prefsStore.deferredBinding(\.genStroke5Uiojkl).wrappedValue = true
+            prefsStore.selectTab(.cangjie)
+            hosting.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            prefsStore.deferredBinding(\.associatedPhrase).wrappedValue = true
+            prefsStore.flushPendingViewActions()
+            let savedV1025 = prefsStore.saveAll()
+            let reloadedV1025 = PreferencesStore(userDir: prefsStore.userDir, dataDir: dataDir)
+            reloadedV1025.selectGenericModule("Generic-stroke5-cin")
+            let st5SavedDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: prefsStore.userDir, moduleSuffix: "Generic-stroke5-cin"))
+            let cjSavedDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: prefsStore.userDir, moduleSuffix: "Generic-cj-cin"))
+            expect(defaultUiojklOff
+                   && savedV1025
+                   && reloadedV1025.genStroke5Uiojkl
+                   && st5SavedDoc.getBool("UseUiojklStrokeKeys", defaultValue: false)
+                   && !cjSavedDoc.hasKey("UseUiojklStrokeKeys")
+                   && reloadedV1025.associatedPhrase,
+                   "S14: v1.0.25 UseUiojklStrokeKeys defaults false, persists strictly on Generic-stroke5-cin, and Cangjie/Quick AssociatedPhrase mirror saves to ActivatedAroundFilters")
 
             offscreenWin.contentView = nil
         }

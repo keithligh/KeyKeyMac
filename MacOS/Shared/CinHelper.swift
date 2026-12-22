@@ -383,8 +383,13 @@ public enum KeyKeyCinHelper {
             if !doc.hasKey("UseCharactersSupportedByEncoding") { doc.setString("UseCharactersSupportedByEncoding", "") }
         }
         // Strictly scoped to Generic-stroke5-cin ONLY
-        if isStroke5 && !doc.hasKey("UseNumpadStrokeKeys") {
-            doc.setBool("UseNumpadStrokeKeys", false)
+        if isStroke5 {
+            if !doc.hasKey("UseNumpadStrokeKeys") {
+                doc.setBool("UseNumpadStrokeKeys", false)
+            }
+            if !doc.hasKey("UseUiojklStrokeKeys") {
+                doc.setBool("UseUiojklStrokeKeys", false)
+            }
         }
         return doc
     }
