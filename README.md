@@ -25,7 +25,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.29" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.30" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon 與 Intel" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -87,18 +87,18 @@
 
 | 安裝檔案 | 說明 |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.29.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.29/KeyKeyMac-1.0.29.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
-| [`KeyKeyMac-1.0.29-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.29/KeyKeyMac-1.0.29-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.29.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
-| [所有版本（`v1.0.29`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.29/SHA256SUMS.txt)（SHA-256 校驗值） |
+| **[`KeyKeyMac-1.0.30.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/KeyKeyMac-1.0.30.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
+| [`KeyKeyMac-1.0.30-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/KeyKeyMac-1.0.30-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.30.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
+| [所有版本（`v1.0.30`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/SHA256SUMS.txt)（SHA-256 校驗值） |
 
 ### 3 步完成 macOS 安裝
 
-1. **下載並執行 `KeyKeyMac-1.0.29.pkg`**（或開啟 `KeyKeyMac-1.0.29-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.29.pkg`）。
+1. **下載並執行 `KeyKeyMac-1.0.30.pkg`**（或開啟 `KeyKeyMac-1.0.30-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.30.pkg`）。
    > **macOS Gatekeeper 提示（未經付費 Apple Developer ID 公證之開源版本）：** 若系統顯示「無法驗證開發者」或「Apple 無法檢查是否包含惡意軟體」，只需：
-   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.29.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
+   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.30.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
    > - 於核對 `SHA256SUMS.txt` 後，在終端機移除瀏覽器下載隔離屬性：
    >   ```bash
-   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.29*
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.30*
    >   ```
 2. **依安裝精靈完成安裝：** 會將 `KeyKey.app` 安裝至 `~/Library/Input Methods/KeyKey.app`（並自動清理舊版 `/Library/Input Methods/KeyKey.app`）且自動註冊 **KeyKey** 輸入來源。
 3. **切換至 KeyKey：** 按 **`⌃Space`**（`Control + Space`）或地球儀鍵（`🌐`）。若選單列未即時顯示 **KeyKey**，請前往「**系統設定 → 鍵盤 → 文字輸入 → 輸入來源 → 編輯… → `+` → 繁體中文 → KeyKey**」手動勾選，或登出再登入一次。
@@ -198,7 +198,7 @@
 
 ## 為何選擇 KeyKeyMac
 
-| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.29`，2026） |
+| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.30`，2026） |
 | :--- | :--- | :--- |
 | **系統架構** | 舊式 32 位元 Intel / Objective-C++ | **原生通用執行檔（Apple Silicon `arm64` + Intel `x86_64`）** `InputMethodKit` + 零套件純 Rust 核心 |
 | **詞庫記憶體** | 每鍵查詢 SQLite | **`KKLM2026`（`KeyKeyLexicon.klm`，`35.98 MB`）** 零拷貝 POSIX `mmap(PROT_READ, MAP_SHARED)` 與 FNV-1a 校驗 |

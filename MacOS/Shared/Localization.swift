@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.29"
+    public static let appVersion = "1.0.30"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.29):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.30):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -212,7 +212,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.29):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.30):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.27-win11-2026", "S2: Lexicon version == 1.0.27-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.30-win11-2026", "S2: Lexicon version == 1.0.30-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -1181,6 +1181,90 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             }
         }
 
+        // 2d. v1.0.30: Quick 3 (`Generic-simplex-cin`) & Quick 5 HK (`Generic-simplex5-hk-cin`) both
+        //     rank classic Quick `z*` punctuation/symbols first under default BIG5-HKSCS AND explicit
+        //     All-Unicode `""`, while keeping non-`z` Quick 5 queries (`pl`, `jt`) invariant.
+        do {
+            let v30Dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("kk_v1030_\(UUID().uuidString)")
+            try? fm.createDirectory(atPath: v30Dir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(atPath: v30Dir) }
+
+            let rt30 = KeyKeyRuntime(dataDir: dataDir, userDir: v30Dir, localeOverride: "zh_HK")
+            expect(rt30.isInitialized, "S7: v1.0.30 isolated runtime initialized")
+            if rt30.isInitialized {
+                let s30 = rt30.createSession()
+                s30.activate()
+
+                func lookupQuick30(_ code: String) -> [String] {
+                    _ = s30.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                    var (committed, last) = typeAsciiOV(s30, code)
+                    if committed.isEmpty && !last.candidateVisible && !last.composingText.isEmpty {
+                        last = s30.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                        committed += last.committedText
+                    }
+                    if !committed.isEmpty { return [committed] }
+                    return last.allCandidates.isEmpty ? last.candidates : last.allCandidates
+                }
+
+                // (i) Default BIG5-HKSCS (zero module .plist overrides)
+                for qIm in ["Generic-simplex-cin", "Generic-simplex5-hk-cin"] {
+                    expect(rt30.setPrimaryInputMethod(qIm), "S7: v1.0.30 switch to \(qIm) (default BIG5-HKSCS)")
+                    let zb = lookupQuick30("zb")
+                    let zc = lookupQuick30("zc")
+                    let zd = lookupQuick30("zd")
+                    let ze = lookupQuick30("ze")
+                    let zh = lookupQuick30("zh")
+                    let zi = lookupQuick30("zi")
+                    let zj = lookupQuick30("zj")
+                    let zx = lookupQuick30("zx")
+                    expect(zb.first == "\u{FF0C}",
+                           "S7: v1.0.30 \(qIm) default BIG5-HKSCS zb #1 == '，' (got \(zb.prefix(4)))")
+                    expect(Array(zc.prefix(3)) == ["\u{3001}", "\u{FE34}", "\u{FE40}"],
+                           "S7: v1.0.30 \(qIm) default BIG5-HKSCS zc leads with 、 ︴ ﹀ (got \(zc.prefix(6)))")
+                    expect(Array(zd.prefix(3)) == ["\u{3002}", "\u{FE4F}", "\u{300C}"],
+                           "S7: v1.0.30 \(qIm) default BIG5-HKSCS zd leads with 。 ﹏ 「 (got \(zd.prefix(6)))")
+                    expect(Array(ze.prefix(3)) == ["\u{FF0E}", "\u{FF08}", "\u{300D}"],
+                           "S7: v1.0.30 \(qIm) default BIG5-HKSCS ze leads with ． （ 」 (got \(ze.prefix(6)))")
+                    expect(zh.first == "\u{FF1A}"
+                           && zi.first == "\u{FF1F}"
+                           && zj.first == "\u{FF01}"
+                           && zx.first == "\u{FE31}",
+                           "S7: v1.0.30 \(qIm) default BIG5-HKSCS zh/zi/zj/zx lead with ： ？ ！ ︱ (got \(zh.first ?? ""), \(zi.first ?? ""), \(zj.first ?? ""), \(zx.first ?? ""))")
+
+                    if qIm == "Generic-simplex5-hk-cin" {
+                        let pl = lookupQuick30("pl")
+                        let jt = lookupQuick30("jt")
+                        expect(pl.contains("邨")
+                               && jt.contains("𨋢")
+                               && !jt.contains("\u{2C50D}")
+                               && !jt.contains("\u{31DDA}"),
+                               "S7: v1.0.30 Generic-simplex5-hk-cin non-z queries (pl->邨, jt->𨋢) remain invariant under BIG5-HKSCS")
+                    }
+                }
+
+                // (ii) Explicit All-Unicode "" exposes ① (U+2460) at zc[3] ahead of compatibility ideographs
+                for qIm in ["Generic-simplex-cin", "Generic-simplex5-hk-cin"] {
+                    let qPlist = KeyKeyPlistStore.pathForModule(userDir: v30Dir, moduleSuffix: qIm)
+                    let qDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: v30Dir, moduleId: qIm)
+                    qDoc.setString("UseCharactersSupportedByEncoding", "")
+                    try? KeyKeyPlistStore.saveAtomic(path: qPlist, doc: qDoc)
+                }
+                rt30.checkConfigStampsNow(signaled: true)
+
+                for qIm in ["Generic-simplex-cin", "Generic-simplex5-hk-cin"] {
+                    expect(rt30.setPrimaryInputMethod(qIm), "S7: v1.0.30 switch to \(qIm) (All Unicode)")
+                    let zbAll = lookupQuick30("zb")
+                    let zcAll = lookupQuick30("zc")
+                    expect(zbAll.first == "\u{FF0C}"
+                           && Array(zcAll.prefix(4)) == ["\u{3001}", "\u{FE34}", "\u{FE40}", "\u{2460}"],
+                           "S7: v1.0.30 \(qIm) All-Unicode ranks zb #1 == '，' and zc == 、 ︴ ﹀ ① (got \(zcAll.prefix(6)))")
+                }
+
+                _ = s30.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                s30.deactivate()
+            }
+        }
+
         // 3. v1.0.20 / v1.0.21: Structural `.cin` punctuation radicals (`[]-=`\;',./`) under partial `%keyname`,
         //    `UseOverrideTable = "Punctuations-cj-halfwidth-cin"`, and `OneKeyTriggerKey = "`"`, plus Cangjie 3/5 non-regression.
         do {
@@ -1702,7 +1786,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1036", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1036 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1037", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1037 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2602,6 +2686,51 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 s13f.setAlphanumericMode(false)
                 s13f.deactivate()
                 expect(runtime.setPrimaryInputMethod("SmartCantonese"), "S13f: restore SmartCantonese")
+            }
+
+            // 13g. v1.0.30: macOS KeyKeySymbolPanelController (.nonactivatingPanel) keeps panel visible
+            //      across NSPopUpButton category switching to 單位貨幣 and clicking '£' commits '£'.
+            do {
+                func collectViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+                    var out: [T] = []
+                    if let hit = root as? T { out.append(hit) }
+                    for sub in root.subviews {
+                        out.append(contentsOf: collectViews(type, in: sub))
+                    }
+                    return out
+                }
+
+                let client = TestIMKTextInputClient()
+                if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                    ctrl.activateServer(client)
+                    let cats = runtime.symbolCategories()
+                    testApp.symbolPanel.show(
+                        categories: cats,
+                        appearance: runtime.appearanceSettings,
+                        caretRect: NSRect(x: 320, y: 420, width: 2, height: 18)
+                    )
+                    let currencyIdx = cats.firstIndex(where: { $0.name.contains("單位貨幣") || $0.items.contains("£") }) ?? -1
+                    var switchedOk = false
+                    var clickedPound = false
+                    if currencyIdx >= 0,
+                       let contentView = testApp.symbolPanel.hostPanel?.contentView,
+                       let popup = collectViews(NSPopUpButton.self, in: contentView).first {
+                        popup.selectItem(at: currencyIdx)
+                        _ = popup.sendAction(popup.action, to: popup.target)
+                        switchedOk = testApp.symbolPanel.isVisible
+                        if let poundBtn = collectViews(NSButton.self, in: contentView).first(where: { $0.identifier?.rawValue == "£" }) {
+                            _ = poundBtn.sendAction(poundBtn.action, to: poundBtn.target)
+                            clickedPound = true
+                        }
+                    }
+                    expect(currencyIdx >= 0 && switchedOk && clickedPound && client.committed == "£" && testApp.symbolPanel.isVisible,
+                           "S13g: v1.0.30 macOS SymbolPanel switches to 單位貨幣 (idx=\(currencyIdx)) without hiding and clicking '£' commits '£' (got '\(client.committed)', visible=\(testApp.symbolPanel.isVisible))")
+                    testApp.symbolPanel.hide()
+                    ctrl.deactivateServer(client)
+                    testApp.hideAllPanels()
+                } else {
+                    expect(false, "S13g: KeyKeyInputController initialized")
+                }
             }
 
             // Restore test config
