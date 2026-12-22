@@ -391,6 +391,7 @@ public enum KeyKeyCinHelper {
         if !doc.hasKey("ClearReadingBufferAtCompositionError") { doc.setBool("ClearReadingBufferAtCompositionError", defClearOnError) }
         if !doc.hasKey("ComposeWhileTyping") { doc.setBool("ComposeWhileTyping", defAutoCompose) }
         if !doc.hasKey("UseSpaceAsFirstCandidateSelectionKey") { doc.setBool("UseSpaceAsFirstCandidateSelectionKey", defSpaceFirst) }
+        if !doc.hasKey("ShiftKeyAlwaysCommitUppercaseCharacters") { doc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", false) }
         if defSendFirstOnePage && !doc.hasKey("SendFirstCandidateWithSpaceWithOnePageList") {
             doc.setBool("SendFirstCandidateWithSpaceWithOnePageList", true)
         }

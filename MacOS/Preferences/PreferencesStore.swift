@@ -90,6 +90,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var cjAutoCompose: Bool = false
     @Published public var cjClearOnError: Bool = true
     @Published public var cjWildcard: Bool = true
+    @Published public var cjShiftUppercase: Bool = false
     @Published public var cjPunctStyle: String = ""
     @Published public var cjCharSet: String = "BIG5-HKSCS"
 
@@ -97,6 +98,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var simplexSpaceFirst: Bool = false
     @Published public var simplexAutoCompose: Bool = false
     @Published public var simplexClearOnError: Bool = true
+    @Published public var simplexShiftUppercase: Bool = false
     @Published public var simplexPunctStyle: String = ""
     @Published public var simplexCharSet: String = "BIG5-HKSCS"
 
@@ -110,6 +112,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var genClearOnError: Bool = false
     @Published public var genAutoCompose: Bool = true
     @Published public var genSpaceFirst: Bool = false
+    @Published public var genShiftUppercase: Bool = false
     @Published public var genMatchOne: String = "?"
     @Published public var genMatchMore: String = "*"
     @Published public var genStroke5Uiojkl: Bool = false
@@ -489,6 +492,7 @@ public final class PreferencesStore: ObservableObject {
         cjAutoCompose = cjDoc.getBool("ComposeWhileTyping", defaultValue: false)
         cjClearOnError = cjDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
         cjWildcard = !cjDoc.getString("MatchZeroOrMoreChar", defaultValue: "*").isEmpty
+        cjShiftUppercase = cjDoc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: false)
         cjPunctStyle = cjDoc.getString("UseOverrideTable", defaultValue: "")
         let cjDefEnc = KeyKeyCinHelper.isBuiltInCangjieOrQuickModule(activeCjModuleId) ? "BIG5-HKSCS" : ""
         cjCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
@@ -501,6 +505,7 @@ public final class PreferencesStore: ObservableObject {
         simplexSpaceFirst = simDoc.getBool("UseSpaceAsFirstCandidateSelectionKey", defaultValue: false)
         simplexAutoCompose = simDoc.getBool("ComposeWhileTyping", defaultValue: false)
         simplexClearOnError = simDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
+        simplexShiftUppercase = simDoc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: false)
         simplexPunctStyle = simDoc.getString("UseOverrideTable", defaultValue: "")
         let simDefEnc = KeyKeyCinHelper.isBuiltInCangjieOrQuickModule(activeSimplexModuleId) ? "BIG5-HKSCS" : ""
         simplexCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
@@ -516,6 +521,7 @@ public final class PreferencesStore: ObservableObject {
             cjDoc.setBool("ClearReadingBufferAtCompositionError", cjClearOnError)
             cjDoc.setString("MatchOneChar", cjWildcard ? "?" : "")
             cjDoc.setString("MatchZeroOrMoreChar", cjWildcard ? "*" : "")
+            cjDoc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", cjShiftUppercase)
             cjDoc.setString("UseOverrideTable", cjPunctStyle)
             cjDoc.setString("UseCharactersSupportedByEncoding", cjCharSet)
         }
@@ -524,6 +530,7 @@ public final class PreferencesStore: ObservableObject {
             simDoc.setBool("UseSpaceAsFirstCandidateSelectionKey", simplexSpaceFirst)
             simDoc.setBool("ComposeWhileTyping", simplexAutoCompose)
             simDoc.setBool("ClearReadingBufferAtCompositionError", simplexClearOnError)
+            simDoc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", simplexShiftUppercase)
             simDoc.setString("UseOverrideTable", simplexPunctStyle)
             simDoc.setString("UseCharactersSupportedByEncoding", simplexCharSet)
         }
@@ -549,6 +556,7 @@ public final class PreferencesStore: ObservableObject {
         genClearOnError = doc.getBool("ClearReadingBufferAtCompositionError", defaultValue: false)
         genAutoCompose = doc.getBool("ComposeWhileTyping", defaultValue: false)
         genSpaceFirst = doc.getBool("UseSpaceAsFirstCandidateSelectionKey", defaultValue: false)
+        genShiftUppercase = doc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: false)
         genMatchOne = doc.getString("MatchOneChar", defaultValue: "?")
         genMatchMore = doc.getString("MatchZeroOrMoreChar", defaultValue: "*")
         genStroke5Uiojkl = isSelectedGenericStroke5 ? doc.getBool("UseUiojklStrokeKeys", defaultValue: false) : false
@@ -564,6 +572,7 @@ public final class PreferencesStore: ObservableObject {
         doc.setBool("ClearReadingBufferAtCompositionError", genClearOnError)
         doc.setBool("ComposeWhileTyping", genAutoCompose)
         doc.setBool("UseSpaceAsFirstCandidateSelectionKey", genSpaceFirst)
+        doc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", genShiftUppercase)
         doc.setString("MatchOneChar", genMatchOne)
         doc.setString("MatchZeroOrMoreChar", genMatchMore)
         // Strictly scoped to Generic-stroke5-cin ONLY

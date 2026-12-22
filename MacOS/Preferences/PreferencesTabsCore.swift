@@ -174,6 +174,11 @@ struct GeneralTabView: View {
                                 Text("\(store.t("自訂", "自定义", "Custom")): \(store.reverseLookupId)").tag(store.reverseLookupId)
                             }
                         }
+
+                        Text(KeyKeyLocalization.reverseLookupOneKeyHelperNote(lang: store.uiLang))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(6)
                 }
@@ -365,6 +370,7 @@ struct CangjieSimplexTabView: View {
                         Toggle(store.t("邊打邊組字（即時顯示候選字）", "边打边组字（实时显示候选字）", "Compose While Typing"), isOn: store.deferredBinding(\.cjAutoCompose))
                         Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: store.deferredBinding(\.cjClearOnError))
                         Toggle(store.t("啟用萬用字元查詢 (? 與 *)", "启用通配符查询 (? 与 *)", "Enable Wildcard Matching (? and *)"), isOn: store.deferredBinding(\.cjWildcard))
+                        Toggle(KeyKeyLocalization.genericShiftUppercaseLabel(lang: store.uiLang), isOn: store.deferredBinding(\.cjShiftUppercase))
                         PunctuationStylePicker(store: store, selection: store.deferredBinding(\.cjPunctStyle))
                         CharacterSetPicker(store: store, selection: store.deferredBinding(\.cjCharSet))
                     }
@@ -380,6 +386,7 @@ struct CangjieSimplexTabView: View {
                         Toggle(store.t("以空白鍵選出第一個候選字", "以空格键选出第一个候选字", "Use Space as First Candidate Selection Key"), isOn: store.deferredBinding(\.simplexSpaceFirst))
                         Toggle(store.t("邊打邊組字", "边打边组字", "Compose While Typing"), isOn: store.deferredBinding(\.simplexAutoCompose))
                         Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: store.deferredBinding(\.simplexClearOnError))
+                        Toggle(KeyKeyLocalization.genericShiftUppercaseLabel(lang: store.uiLang), isOn: store.deferredBinding(\.simplexShiftUppercase))
                         PunctuationStylePicker(store: store, selection: store.deferredBinding(\.simplexPunctStyle))
                         CharacterSetPicker(store: store, selection: store.deferredBinding(\.simplexCharSet))
                         AssociatedPhraseSettingsSection(
@@ -533,6 +540,7 @@ struct GenericTabView: View {
                             Toggle(store.t("組字錯誤時清除輸入緩衝區", "组字错误时清除输入缓冲区", "Clear Reading Buffer on Error"), isOn: store.deferredBinding(\.genClearOnError))
                             Toggle(store.t("邊打邊組字 (Compose While Typing)", "边打边组字 (Compose While Typing)", "Compose While Typing"), isOn: store.deferredBinding(\.genAutoCompose))
                             Toggle(store.t("以空白鍵選出第一個候選字", "以空格键选出第一个候选字", "Use Space as First Candidate Selection Key"), isOn: store.deferredBinding(\.genSpaceFirst))
+                            Toggle(KeyKeyLocalization.genericShiftUppercaseLabel(lang: store.uiLang), isOn: store.deferredBinding(\.genShiftUppercase))
                         }
                         .padding(6)
                     }

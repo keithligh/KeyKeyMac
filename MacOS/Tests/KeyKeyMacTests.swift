@@ -1022,6 +1022,165 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             }
         }
 
+        // 2c. v1.0.28: CapsLock uppercase across all 4 engine families, Generic ShiftKeyAlwaysCommitUppercaseCharacters,
+        //     and OneKey `c` metadata (startup Jyutping ordering, NewYale ordering, user phonetic .cin isolation, Mandarin 注音).
+        do {
+            // Verify MacKeyTranslator.translateToOVKey forwards .capsLock as KK_MOD_CAPSLOCK only when capsLockAlphanumeric == false
+            let capsInput = MacKeyInput(keyCode: 0x00, characters: "A", modifierFlags: [.capsLock])
+            let trCapsFwd = MacKeyTranslator.translateToOVKey(input: capsInput, capsLockAlphanumeric: false)
+            let trCapsSwitch = MacKeyTranslator.translateToOVKey(input: capsInput, capsLockAlphanumeric: true)
+            expect((trCapsFwd?.ovModifiers ?? 0) & UInt32(KK_MOD_CAPSLOCK) != 0
+                   && (trCapsSwitch?.ovModifiers ?? 0) & UInt32(KK_MOD_CAPSLOCK) == 0,
+                   "S7: v1.0.28 MacKeyTranslator forwards .capsLock as KK_MOD_CAPSLOCK iff capsLockAlphanumeric == false")
+
+            let v28Dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("kk_v1028_\(UUID().uuidString)")
+            try? fm.createDirectory(atPath: v28Dir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(atPath: v28Dir) }
+
+            // Seed General.plist (PrimaryInputMethod = Generic-cj-cin, OneKeyTriggerKey = "`")
+            // and SmartCantonese.plist (RomanizationScheme = "Jyutping") BEFORE runtime init
+            let v28GenPlist = KeyKeyPlistStore.pathForModule(userDir: v28Dir)
+            let v28GenDoc = KeyKeyPlistStore.load(path: v28GenPlist)
+            v28GenDoc.setString("PrimaryInputMethod", "Generic-cj-cin")
+            v28GenDoc.setString("OneKeyTriggerKey", "`")
+            v28GenDoc.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+            try? KeyKeyPlistStore.saveAtomic(path: v28GenPlist, doc: v28GenDoc)
+
+            let v28CantoPlist = KeyKeyPlistStore.pathForModule(userDir: v28Dir, moduleSuffix: "SmartCantonese")
+            let v28CantoDoc = KeyKeyPlistStore.load(path: v28CantoPlist)
+            v28CantoDoc.setString("RomanizationScheme", "Jyutping")
+            try? KeyKeyPlistStore.saveAtomic(path: v28CantoPlist, doc: v28CantoDoc)
+
+            // Install phonetic user .cin (`ha -> 哈`) to verify built-in Cangjie/Quick OneKey precedence
+            let phoneticHaSrc = """
+            %ename PhoneticHa28
+            %cname 粵拼測試
+            %selkey 1234567890
+            %keyname begin
+            h h
+            a a
+            %keyname end
+            %chardef begin
+            ha 哈
+            %chardef end
+            """
+            let phoneticHaPath = (v28Dir as NSString).appendingPathComponent("phoneticha28.cin")
+            try? phoneticHaSrc.write(toFile: phoneticHaPath, atomically: true, encoding: .utf8)
+            let phoneticInstalled = KeyKeyCinHelper.installCinHeadless(userDir: v28Dir, sourcePath: phoneticHaPath)
+            let phoneticOk: Bool = {
+                if case .success = phoneticInstalled { return true }
+                return false
+            }()
+            expect(phoneticOk, "S7: v1.0.28 installed phonetic user .cin fixture for OneKey precedence check")
+
+            let rt28 = KeyKeyRuntime(dataDir: dataDir, userDir: v28Dir, localeOverride: "zh_HK")
+            expect(rt28.isInitialized, "S7: v1.0.28 isolated runtime initialized")
+            if rt28.isInitialized {
+                let s28 = rt28.createSession()
+                s28.activate()
+
+                // (i) Fresh startup in Generic-cj-cin (BEFORE SmartCantonese is ever selected):
+                //     OneKey `chda` surfaces 香 with 粵拼: ahead of 耶魯: and zero 注音:
+                let (_, freshOneKey) = typeAsciiOV(s28, "`chda")
+                let freshAll = freshOneKey.allCandidates.isEmpty ? freshOneKey.candidates : freshOneKey.allCandidates
+                let freshXiang = freshAll.first(where: { $0.hasPrefix("香") }) ?? ""
+                let freshJp = freshXiang.range(of: "粵拼:")?.lowerBound
+                let freshYale = freshXiang.range(of: "耶魯:")?.lowerBound
+                expect(freshJp != nil && freshYale != nil && freshJp! < freshYale! && !freshXiang.contains("注音:"),
+                       "S7: v1.0.28 fresh startup in Generic-cj-cin honors persisted SmartCantonese Jyutping scheme on OneKey `chda` (got '\(freshXiang)')")
+                _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                // (ii) MOD_CAPSLOCK + 'A' commits "A" across all 4 engine families
+                var allCapsOk = true
+                var capsDetail = ""
+                for im in ["Generic-cj-cin", "SmartCantonese", "SmartMandarin", "TraditionalMandarin"] {
+                    _ = rt28.setPrimaryInputMethod(im)
+                    _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                    let evCapsA = MacKeyInput(keyCode: 0x00, characters: "A", modifierFlags: [.capsLock])
+                    let probed = s28.testMacKey(evCapsA)
+                    let step = s28.handleMacKey(evCapsA)
+                    if !probed || !step.handled || step.committedText != "A" {
+                        allCapsOk = false
+                        capsDetail = "\(im): probed=\(probed) handled=\(step.handled) text='\(step.committedText)'"
+                        break
+                    }
+                }
+                expect(allCapsOk, "S7: v1.0.28 CapsLock+'A' commits 'A' across all 4 engine families (\(capsDetail.isEmpty ? "4/4 ok" : capsDetail))")
+
+                // (iii) Generic-cj-cin ShiftKeyAlwaysCommitUppercaseCharacters default false vs true
+                expect(rt28.setPrimaryInputMethod("Generic-cj-cin"), "S7: v1.0.28 switch to Generic-cj-cin for Shift uppercase matrix")
+                let evShiftA = MacKeyInput(keyCode: 0x00, characters: "A", modifierFlags: [.shift])
+                let evCapsShiftA = MacKeyInput(keyCode: 0x00, characters: "a", modifierFlags: [.capsLock, .shift])
+                let defShift = s28.handleMacKey(evShiftA)
+                let defCapsShift = s28.handleMacKey(evCapsShiftA)
+                expect(defShift.handled && defShift.committedText == "a"
+                       && defCapsShift.handled && defCapsShift.committedText == "A",
+                       "S7: v1.0.28 Generic-cj-cin default ShiftKeyAlwaysCommitUppercaseCharacters=false commits Shift+'A'->'a' ('\(defShift.committedText)') and Caps+Shift+'a'->'A' ('\(defCapsShift.committedText)')")
+
+                let v28CjPlist = KeyKeyPlistStore.pathForModule(userDir: v28Dir, moduleSuffix: "Generic-cj-cin")
+                let v28CjDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: v28Dir, moduleId: "Generic-cj-cin")
+                let seededShiftFalse = !v28CjDoc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true)
+                v28CjDoc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v28CjPlist, doc: v28CjDoc)
+                rt28.checkConfigStampsNow(signaled: true)
+
+                let upperShift = s28.handleMacKey(evShiftA)
+                let upperCapsShift = s28.handleMacKey(evCapsShiftA)
+                expect(seededShiftFalse
+                       && upperShift.handled && upperShift.committedText == "A"
+                       && upperCapsShift.handled && upperCapsShift.committedText == "a",
+                       "S7: v1.0.28 Generic-cj-cin ShiftKeyAlwaysCommitUppercaseCharacters=true commits Shift+'A'->'A' ('\(upperShift.committedText)') and Caps+Shift+'a'->'a' ('\(upperCapsShift.committedText)')")
+
+                // (iv) SmartCantonese (NewYale): OneKey `chda` & `cha` surface 香 with 耶魯: + 粵拼:,
+                //      and `cha` keeps exact Cangjie 白 #1 (never shadowed by phonetic user table 哈)
+                v28CantoDoc.setString("RomanizationScheme", "NewYale")
+                try? KeyKeyPlistStore.saveAtomic(path: v28CantoPlist, doc: v28CantoDoc)
+                rt28.checkConfigStampsNow(signaled: true)
+                expect(rt28.setPrimaryInputMethod("SmartCantonese"), "S7: v1.0.28 switch to SmartCantonese (NewYale)")
+
+                let (_, nyChda) = typeAsciiOV(s28, "`chda")
+                let nyChdaAll = nyChda.allCandidates.isEmpty ? nyChda.candidates : nyChda.allCandidates
+                let nyXiang = nyChdaAll.first(where: { $0.hasPrefix("香") }) ?? ""
+                expect(nyXiang.contains("耶魯:") && nyXiang.contains("粵拼:") && !nyXiang.contains("注音:"),
+                       "S7: v1.0.28 SmartCantonese (NewYale) OneKey `chda` surfaces 香 with 耶魯: and 粵拼: and no 注音: (got '\(nyXiang)')")
+                _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                let (_, nyCha) = typeAsciiOV(s28, "`cha")
+                let nyChaAll = nyCha.allCandidates.isEmpty ? nyCha.candidates : nyCha.allCandidates
+                let nyChaFirstIsBai = nyCha.candidates.first?.hasPrefix("白") ?? false
+                let nyChaHasXiang = nyChaAll.contains(where: { $0.hasPrefix("香") && $0.contains("耶魯:") && $0.contains("粵拼:") })
+                let nyChaShadowedByHa = nyChaAll.contains(where: { $0.hasPrefix("哈") })
+                expect(nyChaFirstIsBai && nyChaHasXiang && !nyChaShadowedByHa,
+                       "S7: v1.0.28 OneKey `cha` keeps Cangjie 白 #1, includes Quick 香 with 耶魯:/粵拼:, and is never shadowed by phonetic user .cin 哈 (top=\(nyCha.candidates.prefix(4)))")
+                _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                // (v) SmartMandarin OneKey `chda` includes 注音:
+                expect(rt28.setPrimaryInputMethod("SmartMandarin"), "S7: v1.0.28 switch to SmartMandarin")
+                let (_, mandChda) = typeAsciiOV(s28, "`chda")
+                let mandAll = mandChda.allCandidates.isEmpty ? mandChda.candidates : mandChda.allCandidates
+                let mandXiang = mandAll.first(where: { $0.hasPrefix("香") }) ?? ""
+                expect(mandXiang.contains("注音:"),
+                       "S7: v1.0.28 SmartMandarin OneKey `chda` includes 注音: (got '\(mandXiang)')")
+                _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                // (vi) SmartCantonese with Mandarin Reverse Lookup active includes 注音:
+                expect(rt28.setPrimaryInputMethod("SmartCantonese"), "S7: v1.0.28 switch back to SmartCantonese for Mandarin Reverse Lookup OneKey check")
+                let v28GenReload = KeyKeyPlistStore.load(path: v28GenPlist)
+                v28GenReload.setString("PrimaryInputMethod", "SmartCantonese")
+                v28GenReload.setArray("ActivatedAroundFilters", ["ReverseLookup-Mandarin-bpmf-cin"])
+                try? KeyKeyPlistStore.saveAtomic(path: v28GenPlist, doc: v28GenReload)
+                rt28.checkConfigStampsNow(signaled: true)
+                let (_, revChda) = typeAsciiOV(s28, "`chda")
+                let revAll = revChda.allCandidates.isEmpty ? revChda.candidates : revChda.allCandidates
+                let revXiang = revAll.first(where: { $0.hasPrefix("香") }) ?? ""
+                expect(revXiang.contains("注音:"),
+                       "S7: v1.0.28 SmartCantonese with Mandarin Reverse Lookup OneKey `chda` includes 注音: (got '\(revXiang)')")
+                _ = s28.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+                s28.deactivate()
+            }
+        }
+
         // 3. v1.0.20 / v1.0.21: Structural `.cin` punctuation radicals (`[]-=`\;',./`) under partial `%keyname`,
         //    `UseOverrideTable = "Punctuations-cj-halfwidth-cin"`, and `OneKeyTriggerKey = "`"`, plus Cangjie 3/5 non-regression.
         do {
@@ -1543,7 +1702,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1035", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1035 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1036", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1036 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -1647,8 +1806,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             appearance: fbApp
         ))
         let miniWidth = fbCtrl.currentFrame.width
-        expect(fbCtrl.isVisible && miniWidth < fullWidth,
-               "S12: FloatingBarController mini mode compacts width (\(miniWidth) < \(fullWidth))")
+        expect(fbCtrl.isVisible && fbCtrl.hasVisibleWidthPill && miniWidth < fullWidth,
+               "S12: FloatingBarController mini mode exposes Half/Full-Width pill while compacting width (\(miniWidth) < \(fullWidth))")
 
         fbApp.showFloatingBar = false
         fbCtrl.update(state: KeyKeyFloatingBarState(
@@ -1985,8 +2144,10 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                "S12: v1.0.19 PreferencesStore wires 3-option cjCharSet/simplexCharSet, hasKey-gated legacy BackgroundColor/TextColor fallback, and retires legacy color keys on save")
         expect(prefsCoreSrc.contains("store.reverseLookupOptions()")
                && prefsCoreSrc.contains("KeyKeyLocalization.cantoneseInitialAbbrevLabel")
+               && prefsCoreSrc.contains("KeyKeyLocalization.reverseLookupOneKeyHelperNote")
+               && prefsCoreSrc.contains("KeyKeyLocalization.genericShiftUppercaseLabel")
                && prefsCoreSrc.contains("CharacterSetPicker"),
-               "S12: PreferencesTabsCore wires Reverse Lookup to reverseLookupOptions(), Cantonese checkbox to cantoneseInitialAbbrevLabel, and Cangjie/Quick to CharacterSetPicker")
+               "S12: PreferencesTabsCore wires Reverse Lookup + OneKey helper note, Cantonese checkbox, Cangjie/Quick/Generic Shift uppercase toggle, and CharacterSetPicker")
         expect(prefsExtraSrc.contains("KeyKeyLocalization.phraseScopeNote")
                && prefsExtraSrc.contains("KeyKeyLocalization.appearancePreviewCandidates")
                && prefsExtraSrc.contains("CandidateColorPickerRow")
@@ -2390,6 +2551,57 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 testApp.hideAllPanels()
             } else {
                 expect(false, "S13d: KeyKeyInputController initialized")
+            }
+
+            // 13f. v1.0.28 (#24): Committing '心' in Cangjie 3 with AssociatedPhrase enabled and immediately
+            //      switching to English (both toggleAlphanumericModeWithToast and programmatic setAlphanumericMode)
+            //      clears non-composing AssociatedPhrase candidates and passes English letters 't','i','n' straight through.
+            do {
+                expect(runtime.setPrimaryInputMethod("Generic-cj-cin"), "S13f: v1.0.28 switch to Generic-cj-cin for AssociatedPhrase Chi->Eng test")
+                let gDocS13f = KeyKeyPlistStore.load(path: genPlistS13)
+                gDocS13f.setString("PrimaryInputMethod", "Generic-cj-cin")
+                gDocS13f.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+                gDocS13f.setBool("IgnoreShiftAsAlphanumericModeToggleKey", true)
+                gDocS13f.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+                try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13f)
+                runtime.checkConfigStampsNow(signaled: true)
+
+                let s13f = runtime.createSession()
+                s13f.activate()
+
+                func commitHeartWithAssociated(_ sess: KeyKeySession) -> Bool {
+                    sess.setAlphanumericMode(false)
+                    _ = sess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                    _ = typeAsciiOV(sess, "p")
+                    let commit = sess.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                    return commit.committedText == "心" && sess.isCandidateVisible && !sess.isComposing
+                }
+
+                let tinKeys: [(UInt16, String)] = [(0x11, "t"), (0x22, "i"), (0x2D, "n")]
+
+                // Path 1: toggleAlphanumericModeWithToast()
+                let heartOpened1 = commitHeartWithAssociated(s13f)
+                let toggled = s13f.toggleAlphanumericModeWithToast()
+                let tinPassed1 = tinKeys.allSatisfy { kc, ch in
+                    let ev = MacKeyInput(keyCode: kc, characters: ch)
+                    return !s13f.testMacKey(ev) && !s13f.handleMacKey(ev).handled
+                }
+                expect(heartOpened1 && toggled.handled && s13f.isAlphanumericMode() && !s13f.isCandidateVisible && tinPassed1,
+                       "S13f: v1.0.28 committing '心' with AssociatedPhrase and toggleAlphanumericModeWithToast clears candidates and passes 'tin' through")
+
+                // Path 2: programmatic setAlphanumericMode(true)
+                let heartOpened2 = commitHeartWithAssociated(s13f)
+                s13f.setAlphanumericMode(true)
+                let tinPassed2 = tinKeys.allSatisfy { kc, ch in
+                    let ev = MacKeyInput(keyCode: kc, characters: ch)
+                    return !s13f.testMacKey(ev) && !s13f.handleMacKey(ev).handled
+                }
+                expect(heartOpened2 && s13f.isAlphanumericMode() && !s13f.isCandidateVisible && tinPassed2,
+                       "S13f: v1.0.28 committing '心' with AssociatedPhrase and setAlphanumericMode(true) clears candidates and passes 'tin' through")
+
+                s13f.setAlphanumericMode(false)
+                s13f.deactivate()
+                expect(runtime.setPrimaryInputMethod("SmartCantonese"), "S13f: restore SmartCantonese")
             }
 
             // Restore test config
@@ -2854,6 +3066,65 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 let cj5PrimaryStore = PreferencesStore(userDir: v27PrefsDir, dataDir: dataDir)
                 expect(cj5PrimaryStore.cjGeneration == 5 && cj5PrimaryStore.cjCharSet == "BIG5-HKSCS",
                        "S14: v1.0.27 PrimaryInputMethod=Generic-cj5-hk-cin auto-selects cjGeneration=5 with BIG5-HKSCS (gen=\(cj5PrimaryStore.cjGeneration), enc=\(cj5PrimaryStore.cjCharSet))")
+            }
+
+            // v1.0.28: Two-way ShiftKeyAlwaysCommitUppercaseCharacters mirroring across Tab 4 (Cangjie/Quick)
+            //          and Tab 5 (Generic), keeping Gen 3 decoupled from Gen 5, plus trilingual helper note/labels.
+            do {
+                let v28PrefsDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1028Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v28PrefsDir, withIntermediateDirectories: true)
+                let st28 = PreferencesStore(userDir: v28PrefsDir, dataDir: dataDir)
+                offscreenWin.contentView = NSHostingView(rootView: PreferencesRootView(store: st28, onClose: {}))
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+                let defaultsOff = !st28.cjShiftUppercase && !st28.simplexShiftUppercase && !st28.genShiftUppercase
+
+                // Toggle cjShiftUppercase ON in Tab 4 (Gen 3), switch to Tab 5 (Generic-cj-cin) -> mirrored true;
+                // Gen 5 (Generic-cj5-hk-cin) stays decoupled false; toggle Generic-cj-cin back false on Tab 5 -> mirrored back to Tab 4;
+                // then enable simplexShiftUppercase on Tab 4 (Gen 3) and saveAll().
+                st28.selectTab(.cangjie)
+                st28.deferredBinding(\.cjShiftUppercase).wrappedValue = true
+                st28.flushPendingViewActions()
+                st28.selectTab(.generic)
+                st28.selectGenericModule("Generic-cj-cin")
+                let mirroredToGen = st28.genShiftUppercase
+                st28.selectGenericModule("Generic-cj5-hk-cin")
+                let gen5Decoupled = !st28.genShiftUppercase
+                st28.selectGenericModule("Generic-cj-cin")
+                st28.deferredBinding(\.genShiftUppercase).wrappedValue = false
+                st28.flushPendingViewActions()
+                st28.selectTab(.cangjie)
+                let mirroredBackFalse = !st28.cjShiftUppercase
+                st28.deferredBinding(\.cjShiftUppercase).wrappedValue = true
+                st28.deferredBinding(\.simplexShiftUppercase).wrappedValue = true
+                st28.flushPendingViewActions()
+                let saved28 = st28.saveAll()
+
+                let reloaded28 = PreferencesStore(userDir: v28PrefsDir, dataDir: dataDir)
+                let cj3Disk28 = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v28PrefsDir, moduleSuffix: "Generic-cj-cin"))
+                let sim3Disk28 = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v28PrefsDir, moduleSuffix: "Generic-simplex-cin"))
+                let cj5Disk28 = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v28PrefsDir, moduleSuffix: "Generic-cj5-hk-cin"))
+                expect(defaultsOff
+                       && mirroredToGen
+                       && gen5Decoupled
+                       && mirroredBackFalse
+                       && saved28
+                       && reloaded28.cjShiftUppercase
+                       && reloaded28.simplexShiftUppercase
+                       && cj3Disk28.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: false)
+                       && sim3Disk28.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: false)
+                       && !cj5Disk28.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true),
+                       "S14: v1.0.28 ShiftKeyAlwaysCommitUppercaseCharacters defaults false, mirrors two-way Tab 4 <-> Tab 5, decouples Gen 3 from Gen 5, and persists across reload")
+
+                let helperZhHK = KeyKeyLocalization.reverseLookupOneKeyHelperNote(lang: "zh-HK")
+                let helperEn = KeyKeyLocalization.reverseLookupOneKeyHelperNote(lang: "en")
+                let labelZhHK = KeyKeyLocalization.genericShiftUppercaseLabel(lang: "zh-HK")
+                let labelEn = KeyKeyLocalization.genericShiftUppercaseLabel(lang: "en")
+                expect(helperZhHK.contains("反查") && helperZhHK.contains("一點通")
+                       && helperEn.contains("Reverse Lookup") && helperEn.contains("OneKey")
+                       && labelZhHK.contains("Shift") && labelEn.contains("Shift + Letter"),
+                       "S14: v1.0.28 trilingual Reverse Lookup/OneKey helper note and Shift+Letter uppercase labels are populated")
             }
 
             offscreenWin.contentView = nil

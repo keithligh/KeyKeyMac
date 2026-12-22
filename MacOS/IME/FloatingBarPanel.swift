@@ -37,6 +37,7 @@ private final class FloatingBarView: NSView {
     private var isDragging: Bool = false
 
     override var isFlipped: Bool { true }
+    var hasVisibleWidthPill: Bool { widthRect.width > 0 }
 
     public func computeLayoutSize() -> NSSize {
         imRect = .zero; alphaRect = .zero; widthRect = .zero
@@ -64,9 +65,11 @@ private final class FloatingBarView: NSView {
             x += 30
         }
 
+        // KeyKeyWin v1.0.28 (#25): Keep Half/Full-Width pill visible in both Full and Mini modes
+        widthRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
+        x += 30
+
         if !st.appearance.floatingBarMiniMode {
-            widthRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
-            x += 30
             simpRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
             x += 30
             symRect = NSRect(x: x, y: pillY, width: 26, height: pillH)
@@ -156,7 +159,10 @@ private final class FloatingBarView: NSView {
             drawPill(alphaRect, text: st.isAlphanumeric ? "英" : "中", active: !st.isAlphanumeric)
         }
         if widthRect.width > 0 {
-            drawPill(widthRect, text: st.isFullWidth ? "全" : "半", active: st.isFullWidth)
+            let widthLabel = KeyKeyLocalization.isEnglish(st.appearance.uiLanguage)
+                ? (st.isFullWidth ? "F" : "H")
+                : (st.isFullWidth ? "全" : "半")
+            drawPill(widthRect, text: widthLabel, active: st.isFullWidth)
         }
         if simpRect.width > 0 {
             drawPill(simpRect, text: st.isSimplified ? "簡" : "繁", active: st.isSimplified)
@@ -191,6 +197,7 @@ public final class KeyKeyFloatingBarController {
     public var panelHidesOnDeactivate: Bool { panel?.hidesOnDeactivate ?? true }
     public var panelCollectionBehavior: NSWindow.CollectionBehavior { panel?.collectionBehavior ?? [] }
     public var panelLevel: NSWindow.Level { panel?.level ?? .normal }
+    public var hasVisibleWidthPill: Bool { view?.hasVisibleWidthPill ?? false }
     internal var hostPanel: NSPanel? { panel }
 
     public init() {}

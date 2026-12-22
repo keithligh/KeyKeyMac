@@ -496,6 +496,12 @@ public final class KeyKeySession {
         if runtime.appearanceSettings.capsLockAlphanumeric {
             return
         }
+        shiftTapPending = false
+        if value, let s = rawSession {
+            if kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0 {
+                kk_session_clear(s)
+            }
+        }
         alphanumericMode = value
     }
 

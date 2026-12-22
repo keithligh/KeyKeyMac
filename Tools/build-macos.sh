@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_BIN="${CARGO_BIN:-$HOME/.cargo/bin/cargo}"
-VERSION="1.0.27"
+VERSION="1.0.29"
 MIN_MACOS="13.0"
 BUILD_DIR="$ROOT_DIR/build"
 UNIV_DIR="$BUILD_DIR/universal"

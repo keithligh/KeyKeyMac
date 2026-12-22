@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.27"
+    public static let appVersion = "1.0.29"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.27):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.29):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -94,6 +94,24 @@ public enum KeyKeyLocalization {
             // Jyutping MUST always be last built-in target!
             ReverseLookupOption(key: "ReverseLookup-Cantonese-Jyutping", label: t(lang, zhHK: "反查粵語粵拼 (Jyutping)", zhCN: "反查粤语粤拼 (Jyutping)", en: "Reverse Lookup: Cantonese Jyutping"))
         ]
+    }
+
+    public static func reverseLookupOneKeyHelperNote(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "註：「反查」於送出中文字後自動顯示字根／讀音提示；「一點通」按 ` 後可輸入 c倉頡／速成碼（支援 * / ? 萬用字元）、y粵拼／耶魯、b注音、u萬國碼或 =算式。",
+            zhCN: "注：“反查”于送出中文字后自动显示字根／读音提示；“一点通”按 ` 后可输入 c仓颉／速成码（支持 * / ? 通配符）、y粤拼／耶鲁、b注音、u万国码或 =算式。",
+            en: "Tip: Reverse Lookup shows code/reading tooltips after committing; OneKey (`) supports c<Cangjie/Quick, * ? wildcards>, y<Jyutping/Yale>, b<Bopomofo>, u<Unicode>, and =<math>."
+        )
+    }
+
+    public static func genericShiftUppercaseLabel(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "按 Shift + 字母輸出大寫英文",
+            zhCN: "按 Shift + 字母输出大写英文",
+            en: "Shift + Letter outputs uppercase English"
+        )
     }
 
     public static func cantoneseInitialAbbrevLabel(lang: String) -> String {
@@ -194,7 +212,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.27):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.29):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [
