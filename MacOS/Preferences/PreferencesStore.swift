@@ -83,22 +83,22 @@ public final class PreferencesStore: ObservableObject {
     @Published public var bopomofoCorrection: Bool = false
     @Published public var tradAllowNonBig5: Bool = true
 
-    // Tab 4: Cangjie & Quick (Gen 5 HK vs Gen 3 — decoupled docs!)
-    @Published public var cjGeneration: Int = 5 // 5 or 3
+    // Tab 4: Cangjie & Quick (Gen 3 Classic vs Gen 5 HK — decoupled docs!)
+    @Published public var cjGeneration: Int = 3 // 3 or 5
     @Published public var cjCommitAtMax: Bool = false
     @Published public var cjDynamicFreq: Bool = false
     @Published public var cjAutoCompose: Bool = false
     @Published public var cjClearOnError: Bool = true
     @Published public var cjWildcard: Bool = true
     @Published public var cjPunctStyle: String = ""
-    @Published public var cjCharSet: String = ""
+    @Published public var cjCharSet: String = "BIG5-HKSCS"
 
-    @Published public var simplexDynamicFreq: Bool = true
+    @Published public var simplexDynamicFreq: Bool = false
     @Published public var simplexSpaceFirst: Bool = false
     @Published public var simplexAutoCompose: Bool = false
     @Published public var simplexClearOnError: Bool = true
     @Published public var simplexPunctStyle: String = ""
-    @Published public var simplexCharSet: String = ""
+    @Published public var simplexCharSet: String = "BIG5-HKSCS"
 
     // Tab 5: Generic (.cin modules)
     @Published public var genericModules: [KeyKeyCinTableInfo] = []
@@ -330,14 +330,21 @@ public final class PreferencesStore: ObservableObject {
             )
         }
 
-        // General settings
+        // General settings (HK-first order matching EngineRust::available_input_methods & KeyKeyWin v1.0.27)
         let suppressed = Set(generalDoc.getArray("ModulesSuppressedFromUI").map { $0.lowercased() })
         var rows: [PreferencesModuleRow] = [
-            PreferencesModuleRow(id: "SmartCantonese", displayName: t("智慧粵語", "智慧粤语", "Smart Cantonese"), enabled: !suppressed.contains("smartcantonese")),
-            PreferencesModuleRow(id: "SmartMandarin", displayName: t("智慧注音", "智慧注音", "Smart Phonetic"), enabled: !suppressed.contains("smartmandarin")),
-            PreferencesModuleRow(id: "TraditionalMandarin", displayName: t("傳統注音", "传统注音", "Traditional Phonetic"), enabled: !suppressed.contains("traditionalmandarin"))
+            PreferencesModuleRow(id: "SmartCantonese", displayName: t("智慧粵語", "智慧粤语", "Smart Cantonese"), enabled: !suppressed.contains("smartcantonese"))
         ]
-        for m in allGen {
+        for m in allGen where m.isBuiltIn {
+            rows.append(PreferencesModuleRow(
+                id: m.moduleId,
+                displayName: m.localizedName(uiLang: uiLang),
+                enabled: !suppressed.contains(m.moduleId.lowercased())
+            ))
+        }
+        rows.append(PreferencesModuleRow(id: "SmartMandarin", displayName: t("智慧注音", "智慧注音", "Smart Phonetic"), enabled: !suppressed.contains("smartmandarin")))
+        rows.append(PreferencesModuleRow(id: "TraditionalMandarin", displayName: t("傳統注音", "传统注音", "Traditional Phonetic"), enabled: !suppressed.contains("traditionalmandarin")))
+        for m in allGen where !m.isBuiltIn {
             rows.append(PreferencesModuleRow(
                 id: m.moduleId,
                 displayName: m.localizedName(uiLang: uiLang),
@@ -401,7 +408,11 @@ public final class PreferencesStore: ObservableObject {
         smartMoveCursor = smartDoc.getBool("MoveCursorAfterSelection", defaultValue: true)
         tradAllowNonBig5 = tradDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "") != "BIG-5"
 
-        // Cangjie & Quick
+        // Cangjie & Quick (default Classic Gen 3 unless PrimaryInputMethod is CJ5 / Quick 5 HK)
+        cjGeneration = (primaryInputMethod.caseInsensitiveCompare("Generic-cj5-hk-cin") == .orderedSame ||
+                        primaryInputMethod.caseInsensitiveCompare("Generic-simplex5-hk-cin") == .orderedSame)
+            ? 5
+            : 3
         loadCangjieSimplexForCurrentGen()
 
         // Generic pane
@@ -479,8 +490,9 @@ public final class PreferencesStore: ObservableObject {
         cjClearOnError = cjDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
         cjWildcard = !cjDoc.getString("MatchZeroOrMoreChar", defaultValue: "*").isEmpty
         cjPunctStyle = cjDoc.getString("UseOverrideTable", defaultValue: "")
+        let cjDefEnc = KeyKeyCinHelper.isBuiltInCangjieOrQuickModule(activeCjModuleId) ? "BIG5-HKSCS" : ""
         cjCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
-            cjDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "")
+            cjDoc.getString("UseCharactersSupportedByEncoding", defaultValue: cjDefEnc)
         )
 
         let simDoc = genericDocs[activeSimplexModuleId] ?? KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: userDir, moduleId: activeSimplexModuleId)
@@ -490,8 +502,9 @@ public final class PreferencesStore: ObservableObject {
         simplexAutoCompose = simDoc.getBool("ComposeWhileTyping", defaultValue: false)
         simplexClearOnError = simDoc.getBool("ClearReadingBufferAtCompositionError", defaultValue: true)
         simplexPunctStyle = simDoc.getString("UseOverrideTable", defaultValue: "")
+        let simDefEnc = KeyKeyCinHelper.isBuiltInCangjieOrQuickModule(activeSimplexModuleId) ? "BIG5-HKSCS" : ""
         simplexCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
-            simDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "")
+            simDoc.getString("UseCharactersSupportedByEncoding", defaultValue: simDefEnc)
         )
     }
 

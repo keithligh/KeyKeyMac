@@ -62,6 +62,14 @@ public enum KeyKeyCinHelper {
         return "Generic-" + clean.replacingOccurrences(of: ".", with: "-")
     }
 
+    public static func isBuiltInCangjieOrQuickModule(_ moduleId: String) -> Bool {
+        let lower = moduleId.lowercased()
+        return lower == "generic-cj-cin" ||
+            lower == "generic-simplex-cin" ||
+            lower == "generic-cj5-hk-cin" ||
+            lower == "generic-simplex5-hk-cin"
+    }
+
     public static func isCangjieLikeCin(moduleId: String, info: KeyKeyCinTableInfo?) -> Bool {
         let lower = moduleId.lowercased()
         if lower == "generic-relaxhk-cin" || lower == "generic-newyale-cin" || lower == "generic-stroke5-cin" {
@@ -297,10 +305,10 @@ public enum KeyKeyCinHelper {
         return [
             make("Generic-Relaxhk-cin", tc: "鬆馳粵拼", sc: "松驰粤拼", en: "RelaxHK Cantonese (鬆馳粵拼)"),
             make("Generic-NewYale-cin", tc: "新耶魯", sc: "新耶鲁", en: "NewYale Cantonese (新耶魯)"),
-            make("Generic-simplex5-hk-cin", tc: "速成五代（香港）", sc: "速成五代（香港）", en: "Quick 5 (HK)"),
-            make("Generic-cj5-hk-cin", tc: "倉頡五代（香港）", sc: "仓颉五代（香港）", en: "Cangjie 5 (HK)"),
             make("Generic-simplex-cin", tc: "速成三代", sc: "速成三代", en: "Quick 3"),
             make("Generic-cj-cin", tc: "倉頡三代", sc: "仓颉三代", en: "Cangjie 3"),
+            make("Generic-simplex5-hk-cin", tc: "速成五代（香港）", sc: "速成五代（香港）", en: "Quick 5 (HK)"),
+            make("Generic-cj5-hk-cin", tc: "倉頡五代（香港）", sc: "仓颉五代（香港）", en: "Cangjie 5 (HK)"),
             make("Generic-stroke5-cin", tc: "五筆畫", sc: "五笔画", en: "5-Stroke")
         ]
     }
@@ -390,7 +398,12 @@ public enum KeyKeyCinHelper {
         if !doc.hasKey("MatchZeroOrMoreChar") { doc.setString("MatchZeroOrMoreChar", defMatchMore) }
         if seedCangjieExtras {
             if !doc.hasKey("UseOverrideTable") { doc.setString("UseOverrideTable", "") }
-            if !doc.hasKey("UseCharactersSupportedByEncoding") { doc.setString("UseCharactersSupportedByEncoding", "") }
+            if !doc.hasKey("UseCharactersSupportedByEncoding") {
+                doc.setString(
+                    "UseCharactersSupportedByEncoding",
+                    isBuiltInCangjieOrQuickModule(moduleId) ? "BIG5-HKSCS" : ""
+                )
+            }
         }
         // Strictly scoped to Generic-stroke5-cin ONLY
         if isStroke5 {

@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.26"
+    public static let appVersion = "1.0.27"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.26):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.27):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -86,8 +86,8 @@ public enum KeyKeyLocalization {
             ReverseLookupOption(key: "ReverseLookup-Cantonese-SidneyLau", label: t(lang, zhHK: "反查劉錫祥拼音 (Sidney Lau)", zhCN: "反查刘锡祥拼音 (Sidney Lau)", en: "Reverse Lookup: Sidney Lau")),
             ReverseLookupOption(key: "ReverseLookup-Cantonese-EduHK", label: t(lang, zhHK: "反查教育學院拼音 (EduHK)", zhCN: "反查教育学院拼音 (EduHK)", en: "Reverse Lookup: EduHK / ILE")),
             ReverseLookupOption(key: "ReverseLookup-Generic-Relaxhk-cin", label: t(lang, zhHK: "反查鬆馳粵拼 (RelaxHK)", zhCN: "反查松驰粤拼 (RelaxHK)", en: "Reverse Lookup: RelaxHK Cantonese")),
-            ReverseLookupOption(key: "ReverseLookup-Generic-cj5-hk-cin", label: t(lang, zhHK: "反查倉頡五代（香港）", zhCN: "反查仓颉五代（香港）", en: "Reverse Lookup: Cangjie 5 (HK)")),
             ReverseLookupOption(key: "ReverseLookup-Generic-cj-cin", label: t(lang, zhHK: "反查倉頡三代", zhCN: "反查仓颉三代", en: "Reverse Lookup: Cangjie 3")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-cj5-hk-cin", label: t(lang, zhHK: "反查倉頡五代（香港）", zhCN: "反查仓颉五代（香港）", en: "Reverse Lookup: Cangjie 5 (HK)")),
             ReverseLookupOption(key: "ReverseLookup-Generic-stroke5-cin", label: t(lang, zhHK: "反查五筆畫", zhCN: "反查五笔画", en: "Reverse Lookup: 5-Stroke")),
             ReverseLookupOption(key: "ReverseLookup-Mandarin-bpmf-cin", label: t(lang, zhHK: "反查注音讀音", zhCN: "反查注音读音", en: "Reverse Lookup: Bopomofo")),
             ReverseLookupOption(key: "ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin", label: t(lang, zhHK: "反查漢語拼音", zhCN: "反查汉语拼音", en: "Reverse Lookup: Hanyu Pinyin")),
@@ -163,12 +163,12 @@ public enum KeyKeyLocalization {
     public static func characterSetOptions(lang: String) -> [CharacterSetOption] {
         return [
             CharacterSetOption(
-                key: "",
-                label: t(lang, zhHK: "全部 Unicode 字元（預設）", zhCN: "全部 Unicode 字符（默认）", en: "All Unicode Characters (Default)")
+                key: "BIG5-HKSCS",
+                label: t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字，預設）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字，默认）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+, Default)")
             ),
             CharacterSetOption(
-                key: "BIG5-HKSCS",
-                label: t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+)")
+                key: "",
+                label: t(lang, zhHK: "全部 Unicode 字元", zhCN: "全部 Unicode 字符", en: "All Unicode Characters")
             ),
             CharacterSetOption(
                 key: "BIG-5",
@@ -194,7 +194,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.26):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.27):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

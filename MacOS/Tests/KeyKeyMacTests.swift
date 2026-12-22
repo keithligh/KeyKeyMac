@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.26-win11-2026", "S2: Lexicon version == 1.0.26-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.27-win11-2026", "S2: Lexicon version == 1.0.27-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -189,13 +189,33 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             "ReverseLookup-Cantonese-SidneyLau",
             "ReverseLookup-Cantonese-EduHK",
             "ReverseLookup-Generic-Relaxhk-cin",
-            "ReverseLookup-Generic-cj5-hk-cin",
             "ReverseLookup-Generic-cj-cin",
+            "ReverseLookup-Generic-cj5-hk-cin",
             "ReverseLookup-Generic-stroke5-cin",
             "ReverseLookup-Mandarin-bpmf-cin",
             "ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin",
             "ReverseLookup-Cantonese-Jyutping"
-        ], "S3: Reverse Lookup built-in order puts HK Cantonese first, Cangjie/5-Stroke/Bopomofo/Pinyin next, Jyutping LAST, and default disabled")
+        ], "S3: Reverse Lookup built-in order puts HK Cantonese first, Cangjie 3 before Cangjie 5, 5-Stroke/Bopomofo/Pinyin next, Jyutping LAST, and default disabled")
+
+        // v1.0.27: availableInputMethods() & builtInGenericModules() order Quick 3 / Cangjie 3 ahead of Quick 5 / Cangjie 5
+        let availIds = runtime.availableInputMethods().map { $0.identifier }
+        let idxSim3 = availIds.firstIndex(of: "Generic-simplex-cin") ?? -1
+        let idxCj3 = availIds.firstIndex(of: "Generic-cj-cin") ?? -1
+        let idxSim5 = availIds.firstIndex(of: "Generic-simplex5-hk-cin") ?? -1
+        let idxCj5 = availIds.firstIndex(of: "Generic-cj5-hk-cin") ?? -1
+        let builtInGenIds = KeyKeyCinHelper.builtInGenericModules().map { $0.moduleId }
+        expect(idxSim3 >= 0 && idxCj3 >= 0 && idxSim5 >= 0 && idxCj5 >= 0
+               && idxSim3 < idxSim5 && idxCj3 < idxCj5
+               && builtInGenIds == [
+                   "Generic-Relaxhk-cin",
+                   "Generic-NewYale-cin",
+                   "Generic-simplex-cin",
+                   "Generic-cj-cin",
+                   "Generic-simplex5-hk-cin",
+                   "Generic-cj5-hk-cin",
+                   "Generic-stroke5-cin"
+               ],
+               "S3: v1.0.27 availableInputMethods and builtInGenericModules promote Quick 3 / Cangjie 3 ahead of Quick 5 / Cangjie 5 (avail=\(availIds))")
 
         expect(KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "zh-HK") == "首字母簡拼（如 mgs → 唔該晒、tst → 尖沙咀、dlc → 凍檸茶）"
                && KeyKeyLocalization.cantoneseInitialAbbrevLabel(lang: "en") == "Initial abbreviations (e.g. mgs → 唔該晒, tst → 尖沙咀, dlc → 凍檸茶)"
@@ -217,13 +237,17 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         expect(KeyKeyLocalization.appearancePreviewCandidates == ["唔該晒", "唔該", "唔好意思"],
                "S3: Appearance candidate preview uses HK Cantonese examples (唔該晒, 唔該, 唔好意思)")
 
-        // v1.0.19: Character set options, normalization & unified candidate color parsing / legacy fallback
-        let charSetKeys = KeyKeyLocalization.characterSetOptions(lang: "zh-HK").map { $0.key }
-        expect(charSetKeys == ["", "BIG5-HKSCS", "BIG-5"]
+        // v1.0.19 / v1.0.27: Character set options (BIG5-HKSCS default first), normalization & unified candidate color parsing / legacy fallback
+        let charSetOptsZh = KeyKeyLocalization.characterSetOptions(lang: "zh-HK")
+        let charSetOptsEn = KeyKeyLocalization.characterSetOptions(lang: "en")
+        let charSetKeys = charSetOptsZh.map { $0.key }
+        expect(charSetKeys == ["BIG5-HKSCS", "", "BIG-5"]
+               && (charSetOptsZh.first?.label.contains("預設") ?? false)
+               && (charSetOptsEn.first?.label.contains("Default") ?? false)
                && KeyKeyLocalization.normalizeCharacterSetEncoding("big5-hkscs") == "BIG5-HKSCS"
                && KeyKeyLocalization.normalizeCharacterSetEncoding("big-5") == "BIG-5"
                && KeyKeyLocalization.normalizeCharacterSetEncoding("CUSTOM-ENC") == "CUSTOM-ENC",
-               "S3: v1.0.19 CharacterSet options expose ['', 'BIG5-HKSCS', 'BIG-5'] and normalize presets while preserving custom values")
+               "S3: v1.0.27 CharacterSet options put BIG5-HKSCS first as default (['BIG5-HKSCS', '', 'BIG-5']) and normalize presets while preserving custom values")
 
         expect(KeyKeyThemePalette.parseCandidateColorRGB("#10B981") == KeyKeyRGBColor(r: 16, g: 185, b: 129)
                && KeyKeyThemePalette.normalizeStoredCandidateColor("#10b981") == "#10B981"
@@ -884,6 +908,120 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         try? KeyKeyPlistStore.saveAtomic(path: sim5Plist, doc: sim5Doc)
         runtime.checkConfigStampsNow(signaled: true)
 
+        // 2b. v1.0.27: Fresh isolated runtime with ZERO module .plist overrides defaults all 4 built-in
+        //     Cangjie/Quick modules to BIG5-HKSCS, backfills HKSCS/Plane-2 entries into Quick 3 without
+        //     shifting classic slots (`hi #1 == 凡`), and honors explicit "" / "BIG-5" overrides.
+        do {
+            let v27Dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("kk_v1027_\(UUID().uuidString)")
+            try? fm.createDirectory(atPath: v27Dir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(atPath: v27Dir) }
+
+            let rt27 = KeyKeyRuntime(dataDir: dataDir, userDir: v27Dir, localeOverride: "zh_HK")
+            expect(rt27.isInitialized, "S7: v1.0.27 isolated default-config runtime initialized")
+            if rt27.isInitialized {
+                let s27 = rt27.createSession()
+                s27.activate()
+                func lookup27(_ code: String) -> (committed: String, page1: [String], all: [String]) {
+                    _ = s27.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                    var (committed, last) = typeAsciiOV(s27, code)
+                    if committed.isEmpty && !last.candidateVisible && !last.composingText.isEmpty {
+                        last = s27.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                        committed += last.committedText
+                    }
+                    let all = last.allCandidates.isEmpty ? last.candidates : last.allCandidates
+                    return (committed, last.candidates, all)
+                }
+                func has27(_ r: (committed: String, page1: [String], all: [String]), _ g: String) -> Bool {
+                    return r.committed == g || r.all.contains(g)
+                }
+
+                // Generic-cj-cin (Cangjie 3): default BIG5-HKSCS (no plist)
+                expect(rt27.setPrimaryInputMethod("Generic-cj-cin"), "S7: v1.0.27 switch to Generic-cj-cin")
+                let cj3Lau = lookup27("dlwv")
+                let cj3Min = lookup27("mwyl")
+                let cj3Lai = lookup27("rhhe")
+                let cj3Lip = lookup27("jjyt")
+                expect(has27(cj3Lau, "樓") && has27(cj3Min, "面") && has27(cj3Lai, "嚟") && has27(cj3Lip, "𨋢"),
+                       "S7: v1.0.27 Generic-cj-cin default BIG5-HKSCS resolves dlwv->樓, mwyl->面, rhhe->嚟, jjyt->𨋢")
+
+                // Generic-simplex-cin (Quick 3): default BIG5-HKSCS + HKSCS backfill preserving `hi #1 == 凡`
+                expect(rt27.setPrimaryInputMethod("Generic-simplex-cin"), "S7: v1.0.27 switch to Generic-simplex-cin")
+                let sim3Hi = lookup27("hi")
+                let sim3Dv = lookup27("dv")
+                let sim3Ml = lookup27("ml")
+                let sim3Jt = lookup27("jt")
+                let sim3Rv = lookup27("rv")
+                let sim3Ru = lookup27("ru")
+                let sim3Be = lookup27("be")
+                let sim3Rl = lookup27("rl")
+                expect((sim3Hi.committed == "凡" || sim3Hi.page1.first == "凡")
+                       && has27(sim3Dv, "樓")
+                       && has27(sim3Ml, "面")
+                       && has27(sim3Jt, "𨋢")
+                       && has27(sim3Rv, "𠵱")
+                       && has27(sim3Ru, "𡃁")
+                       && has27(sim3Be, "𥄫")
+                       && has27(sim3Rl, "𠮶"),
+                       "S7: v1.0.27 Generic-simplex-cin preserves hi #1 == 凡 (got \(sim3Hi.page1.prefix(3))) and resolves dv->樓, ml->面, jt->𨋢, rv->𠵱, ru->𡃁, be->𥄫, rl->𠮶")
+
+                // Generic-cj5-hk-cin: default BIG5-HKSCS (no plist) resolves 樓/面 and filters rare Ext-F 𭥗 (U+2D957)
+                expect(rt27.setPrimaryInputMethod("Generic-cj5-hk-cin"), "S7: v1.0.27 switch to Generic-cj5-hk-cin")
+                let cj5Dllv = lookup27("dllv")
+                let cj5Dlav = lookup27("dlav")
+                let cj5Mwsl = lookup27("mwsl")
+                let cj5DefAa = lookup27("aa")
+                expect(has27(cj5Dllv, "樓")
+                       && has27(cj5Dlav, "樓")
+                       && has27(cj5Mwsl, "面")
+                       && has27(cj5DefAa, "昌")
+                       && !has27(cj5DefAa, "\u{2D957}"),
+                       "S7: v1.0.27 Generic-cj5-hk-cin default BIG5-HKSCS (no plist) resolves dllv/dlav->樓, mwsl->面, keeps 昌, and filters rare Ext-F U+2D957")
+
+                // Generic-simplex5-hk-cin: default BIG5-HKSCS (no plist) keeps 𨋢 and filters rare Ext-E/H
+                expect(rt27.setPrimaryInputMethod("Generic-simplex5-hk-cin"), "S7: v1.0.27 switch to Generic-simplex5-hk-cin")
+                let sim5DefJt = lookup27("jt")
+                expect(has27(sim5DefJt, "𨋢")
+                       && !has27(sim5DefJt, "\u{2C50D}")
+                       && !has27(sim5DefJt, "\u{31DDA}"),
+                       "S7: v1.0.27 Generic-simplex5-hk-cin default BIG5-HKSCS (no plist) keeps 𨋢 and filters rare Ext-E/H U+2C50D/U+31DDA")
+
+                // Explicit "" restores All Unicode (𭥗) while "BIG-5" hides 邨/𨋢
+                expect(rt27.setPrimaryInputMethod("Generic-cj5-hk-cin"), "S7: v1.0.27 switch back to Generic-cj5-hk-cin for explicit override test")
+                let cj5V27Plist = KeyKeyPlistStore.pathForModule(userDir: v27Dir, moduleSuffix: "Generic-cj5-hk-cin")
+                let cj5V27Doc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: v27Dir, moduleId: "Generic-cj5-hk-cin")
+                let seededDefaultHk = cj5V27Doc.getString("UseCharactersSupportedByEncoding", defaultValue: "MISSING") == "BIG5-HKSCS"
+                cj5V27Doc.setString("UseCharactersSupportedByEncoding", "")
+                try? KeyKeyPlistStore.saveAtomic(path: cj5V27Plist, doc: cj5V27Doc)
+                rt27.checkConfigStampsNow(signaled: true)
+                let cj5ExplicitAll = lookup27("aa")
+                cj5V27Doc.setString("UseCharactersSupportedByEncoding", "BIG-5")
+                try? KeyKeyPlistStore.saveAtomic(path: cj5V27Plist, doc: cj5V27Doc)
+                rt27.checkConfigStampsNow(signaled: true)
+                let cj5ExplicitBig5Cun = lookup27("punl")
+                let cj5ExplicitBig5Lip = lookup27("jjyt")
+                let cj5ExplicitBig5Aa = lookup27("aa")
+                expect(seededDefaultHk
+                       && has27(cj5ExplicitAll, "\u{2D957}")
+                       && has27(cj5ExplicitBig5Aa, "昌")
+                       && !has27(cj5ExplicitBig5Cun, "邨")
+                       && !has27(cj5ExplicitBig5Lip, "𨋢"),
+                       "S7: v1.0.27 explicit UseCharactersSupportedByEncoding='' restores U+2D957 while BIG-5 hides 邨/𨋢 and retains 昌")
+
+                // Non-CJ/Quick built-ins & custom Cangjie-like .cin tables stay unfiltered ""
+                let nonCjAllEmpty = ["Generic-Relaxhk-cin", "Generic-NewYale-cin", "Generic-stroke5-cin"].allSatisfy { modId in
+                    KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: v27Dir, moduleId: modId)
+                        .getString("UseCharactersSupportedByEncoding", defaultValue: "") == ""
+                }
+                let customCjDoc = KeyKeyCinHelper.loadOrCreateDefaultGenericPlist(userDir: v27Dir, moduleId: "Generic-my_custom_cj-cin")
+                expect(nonCjAllEmpty
+                       && customCjDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "BAD") == "",
+                       "S7: v1.0.27 non-CJ/Quick built-ins and custom Cangjie-like .cin tables default to unfiltered All Unicode ''")
+
+                _ = s27.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+                s27.deactivate()
+            }
+        }
+
         // 3. v1.0.20 / v1.0.21: Structural `.cin` punctuation radicals (`[]-=`\;',./`) under partial `%keyname`,
         //    `UseOverrideTable = "Punctuations-cj-halfwidth-cin"`, and `OneKeyTriggerKey = "`"`, plus Cangjie 3/5 non-regression.
         do {
@@ -1405,7 +1543,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1034", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1034 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1035", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1035 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2312,7 +2450,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             }
             expect(!prefsStore.isDirty, "S14: Switching across all 9 Preferences tabs keeps isDirty=false")
 
-            // Issue #3: Exercise Cangjie 5 <-> 3 segmented switches (3x) & popup picker
+            // Issue #3 / v1.0.27: Exercise Cangjie 3 <-> 5 segmented switches (3x) & popup picker
             prefsStore.selectTab(.cangjie)
             hosting.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
@@ -2326,8 +2464,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 hosting.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
             }
-            expect(segClicks == 3 && prefsStore.cjGeneration == 3 && !prefsStore.isDirty,
-                   "S14: Cangjie segmented generation picker switches 5->3->5->3 cleanly via deferred binding (clicks=\(segClicks), gen=\(prefsStore.cjGeneration), dirty=\(prefsStore.isDirty))")
+            expect(segClicks == 3 && prefsStore.cjGeneration == 5 && !prefsStore.isDirty,
+                   "S14: Cangjie segmented generation picker switches 3->5->3->5 cleanly via deferred binding (clicks=\(segClicks), gen=\(prefsStore.cjGeneration), dirty=\(prefsStore.isDirty))")
 
             // Exercise deferredBinding & textFieldBinding directly while PreferencesRootView is mounted
             let punctBinding = prefsStore.deferredBinding(\.cjPunctStyle)
@@ -2441,11 +2579,11 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             let rapidAssoc = prefsStore.deferredBinding(\.associatedPhrase)
             rapidAssoc.wrappedValue = true
             rapidAssoc.wrappedValue = false
-            prefsStore.deferViewAction { $0.switchCangjieGeneration(to: 3) }
             prefsStore.deferViewAction { $0.switchCangjieGeneration(to: 5) }
+            prefsStore.deferViewAction { $0.switchCangjieGeneration(to: 3) }
             hosting.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
-            expect(prefsStore.associatedPhrase == false && prefsStore.cjGeneration == 5,
+            expect(prefsStore.associatedPhrase == false && prefsStore.cjGeneration == 3,
                    "S14: Rapid back-to-back A->B->A deferred writes preserve latest requested state (assoc=\(prefsStore.associatedPhrase), gen=\(prefsStore.cjGeneration))")
 
             // v1.0.22: PreferencesStore binds independent EnableMixedPhonologicalAbbreviations (default false)
@@ -2670,6 +2808,52 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 let unlockedSaveResult = lockedStore.saveAll() && !fm.fileExists(atPath: customOnDiskPath)
                 expect(!lockedSaveResult && lockedErrorShown && unlockedSaveResult,
                        "S14: v1.0.26 immutable CustomAssociatedPhrases.txt surfaces deletion failure in saveErrorMessage and deletes cleanly once unlocked")
+            }
+
+            // v1.0.27: PreferencesStore orders Quick 3 / Cangjie 3 before Quick 5 / Cangjie 5, defaults
+            //          cjGeneration == 3 (or 5 when PrimaryInputMethod is CJ5/Quick 5), defaults built-in
+            //          CJ/Quick charSet to BIG5-HKSCS, and preserves explicit "" All-Unicode across reload.
+            do {
+                let v27PrefsDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1027Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v27PrefsDir, withIntermediateDirectories: true)
+                let st27 = PreferencesStore(userDir: v27PrefsDir, dataDir: dataDir)
+                let modIds = st27.moduleRows.map { $0.id }
+                let mSim3 = modIds.firstIndex(of: "Generic-simplex-cin") ?? -1
+                let mCj3 = modIds.firstIndex(of: "Generic-cj-cin") ?? -1
+                let mSim5 = modIds.firstIndex(of: "Generic-simplex5-hk-cin") ?? -1
+                let mCj5 = modIds.firstIndex(of: "Generic-cj5-hk-cin") ?? -1
+                expect(mSim3 >= 0 && mCj3 >= 0 && mSim5 >= 0 && mCj5 >= 0
+                       && mSim3 < mSim5 && mCj3 < mCj5
+                       && st27.cjGeneration == 3
+                       && st27.cjCharSet == "BIG5-HKSCS"
+                       && st27.simplexCharSet == "BIG5-HKSCS"
+                       && !st27.simplexDynamicFreq,
+                       "S14: v1.0.27 PreferencesStore orders Quick 3/CJ3 first and defaults to Gen 3 with BIG5-HKSCS (gen=\(st27.cjGeneration), cjEnc=\(st27.cjCharSet), simEnc=\(st27.simplexCharSet))")
+
+                // Explicit "" (All Unicode) on Gen 3 saves as <string></string> and reloads without clobbering,
+                // while Gen 5 remains decoupled on BIG5-HKSCS.
+                st27.selectTab(.cangjie)
+                st27.deferredBinding(\.cjCharSet).wrappedValue = ""
+                st27.flushPendingViewActions()
+                let savedAllUni = st27.saveAll()
+                let cj3Disk = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v27PrefsDir, moduleSuffix: "Generic-cj-cin"))
+                let cj5Disk = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v27PrefsDir, moduleSuffix: "Generic-cj5-hk-cin"))
+                let reloaded27 = PreferencesStore(userDir: v27PrefsDir, dataDir: dataDir)
+                expect(savedAllUni
+                       && cj3Disk.hasKey("UseCharactersSupportedByEncoding")
+                       && cj3Disk.getString("UseCharactersSupportedByEncoding", defaultValue: "BAD") == ""
+                       && cj5Disk.getString("UseCharactersSupportedByEncoding", defaultValue: "BAD") == "BIG5-HKSCS"
+                       && reloaded27.cjGeneration == 3
+                       && reloaded27.cjCharSet == ""
+                       && reloaded27.simplexCharSet == "BIG5-HKSCS",
+                       "S14: v1.0.27 explicit All-Unicode '' on Gen 3 round-trips across reload without clobbering Gen 5 BIG5-HKSCS")
+
+                // When PrimaryInputMethod is Generic-cj5-hk-cin, PreferencesStore opens on cjGeneration == 5
+                reloaded27.primaryInputMethod = "Generic-cj5-hk-cin"
+                _ = reloaded27.saveAll()
+                let cj5PrimaryStore = PreferencesStore(userDir: v27PrefsDir, dataDir: dataDir)
+                expect(cj5PrimaryStore.cjGeneration == 5 && cj5PrimaryStore.cjCharSet == "BIG5-HKSCS",
+                       "S14: v1.0.27 PrimaryInputMethod=Generic-cj5-hk-cin auto-selects cjGeneration=5 with BIG5-HKSCS (gen=\(cj5PrimaryStore.cjGeneration), enc=\(cj5PrimaryStore.cjCharSet))")
             }
 
             offscreenWin.contentView = nil

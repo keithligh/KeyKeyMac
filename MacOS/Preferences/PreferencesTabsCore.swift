@@ -350,8 +350,8 @@ struct CangjieSimplexTabView: View {
                         store.deferViewAction { $0.switchCangjieGeneration(to: newGen) }
                     }
                 )) {
-                    Text(store.t("第五代（香港標準）", "第五代（香港标准）", "5th Generation (Hong Kong)")).tag(5)
                     Text(store.t("第三代（經典標準）", "第三代（经典标准）", "3rd Generation (Classic)")).tag(3)
+                    Text(store.t("第五代（香港標準）", "第五代（香港标准）", "5th Generation (Hong Kong)")).tag(5)
                 }
                 .pickerStyle(.segmented)
 
