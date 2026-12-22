@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.25-win11-2026", "S2: Lexicon version == 1.0.25-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.26-win11-2026", "S2: Lexicon version == 1.0.26-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -499,9 +499,105 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                && wenProfanity.isEmpty,
                "S4: v1.0.25 committing '問' surfaces 題/卷/答/候 with zero profanity leaks (page1=\(wenCommit.candidates.prefix(9)), leaks=\(wenProfanity))")
         _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // v1.0.26: AssociatedPhraseMode ("Cantonese" default vs "Written" @W: table) &
+        //          <user_dir>/CustomAssociatedPhrases.txt prepend + dedup + delete-restore hot-reload
+        func commitCjChar(_ sess: KeyKeySession, code: String, expected: String) -> KeyKeyStepSnapshot {
+            _ = sess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+            _ = typeAsciiOV(sess, code)
+            let panelOrCommit = sess.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+            if panelOrCommit.committedText == expected {
+                return panelOrCommit
+            }
+            if let idx = panelOrCommit.candidates.firstIndex(of: expected), idx < 9 {
+                let digit = UInt32(UInt8(ascii: "1")) + UInt32(idx)
+                return sess.handleOVKey(keyCode: digit, modifiers: 0)
+            }
+            return panelOrCommit
+        }
+
+        // (1) Default "Cantonese" preserves `我 -> 哋, 係, 們`
+        let woCanto = commitCjChar(cjAssocSess, code: "hqi", expected: "我")
+        expect(woCanto.committedText == "我"
+               && woCanto.candidateVisible
+               && woCanto.candidates.first == "哋"
+               && woCanto.allCandidates.contains("係")
+               && woCanto.allCandidates.contains("們"),
+               "S4: v1.0.26 default Cantonese mode preserves '我 -> 哋, 係, 們' (page1=\(woCanto.candidates.prefix(9)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // (2) Switching AssociatedPhraseMode -> "Written" + reload switches to @W: pure Traditional Written Chinese
+        // Reload gDocS4 after setPrimaryInputMethod("Generic-cj-cin") so saving AssociatedPhraseMode preserves PrimaryInputMethod.
+        let gDocS4Written = KeyKeyPlistStore.load(path: genPlistS4)
+        gDocS4Written.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+        gDocS4Written.setString("AssociatedPhraseMode", "Written")
+        try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4Written)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let woWritten = commitCjChar(cjAssocSess, code: "hqi", expected: "我")
+        expect(woWritten.committedText == "我"
+               && woWritten.candidateVisible
+               && woWritten.candidates.first == "們"
+               && !woWritten.allCandidates.contains("哋")
+               && !woWritten.allCandidates.contains("係")
+               && !woWritten.allCandidates.contains("嘅"),
+               "S4: v1.0.26 Written mode '我 -> 們' #1 with zero 哋/係/嘅 (page1=\(woWritten.candidates.prefix(9)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let duiWritten = commitCjChar(cjAssocSess, code: "tgdi", expected: "對")
+        expect(duiWritten.committedText == "對"
+               && duiWritten.candidateVisible
+               && duiWritten.candidates.first == "於"
+               && !duiWritten.allCandidates.contains("唔住"),
+               "S4: v1.0.26 Written mode '對 -> 於' #1 with zero 唔住 (page1=\(duiWritten.candidates.prefix(9)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let haiWritten = commitCjChar(cjAssocSess, code: "ohvf", expected: "係")
+        expect(haiWritten.committedText == "係"
+               && haiWritten.candidateVisible
+               && haiWritten.allCandidates.contains("數")
+               && haiWritten.allCandidates.contains("為")
+               && !haiWritten.allCandidates.contains("咪")
+               && !haiWritten.allCandidates.contains("咁"),
+               "S4: v1.0.26 Written mode '係 -> 數/為' with zero 咪/咁 (page1=\(haiWritten.candidates.prefix(9)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        let dauWritten = commitCjChar(cjAssocSess, code: "yj", expected: "斗")
+        expect(dauWritten.committedText == "斗"
+               && dauWritten.candidateVisible
+               && dauWritten.allCandidates.contains("笠"),
+               "S4: v1.0.26 Written mode preserves '斗 -> 笠' (page1=\(dauWritten.candidates.prefix(9)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        // (3) Writing `<user_dir>/CustomAssociatedPhrases.txt` prepends ["國", "家", "們"] deduplicated ahead of built-in tails,
+        //     and removing it restores built-in Written tails cleanly.
+        let customAssocPathS4 = KeyKeyPlistStore.pathForCustomAssociatedPhrases(userDir: tempUser)
+        try? "我\t國,家\n我們\n".write(toFile: customAssocPathS4, atomically: true, encoding: .utf8)
+        runtime.checkConfigStampsNow(signaled: true)
+
+        let woCustom = commitCjChar(cjAssocSess, code: "hqi", expected: "我")
+        let menOccurrences = woCustom.allCandidates.filter { $0 == "們" }.count
+        expect(woCustom.committedText == "我"
+               && woCustom.candidateVisible
+               && Array(woCustom.candidates.prefix(3)) == ["國", "家", "們"]
+               && menOccurrences == 1,
+               "S4: v1.0.26 CustomAssociatedPhrases.txt prepends ['國', '家', '們'] deduplicated ahead of built-in tails (page1=\(woCustom.candidates.prefix(6)), menCount=\(menOccurrences))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
+        try? fm.removeItem(atPath: customAssocPathS4)
+        runtime.checkConfigStampsNow(signaled: true)
+        let woRestored = commitCjChar(cjAssocSess, code: "hqi", expected: "我")
+        expect(woRestored.committedText == "我"
+               && woRestored.candidateVisible
+               && woRestored.candidates.first == "們"
+               && Array(woRestored.candidates.prefix(2)) != ["國", "家"],
+               "S4: v1.0.26 removing CustomAssociatedPhrases.txt restores pure built-in Written tails (page1=\(woRestored.candidates.prefix(6)))")
+        _ = cjAssocSess.handleOVKey(keyCode: UInt32(KK_KEY_ESC), modifiers: 0)
+
         cjAssocSess.deactivate()
         expect(runtime.setPrimaryInputMethod("SmartCantonese"), "S4: v1.0.25 switch back to SmartCantonese")
 
+        gDocS4.removeKey("AssociatedPhraseMode")
         gDocS4.setArray("ActivatedAroundFilters", [])
         try? KeyKeyPlistStore.saveAtomic(path: genPlistS4, doc: gDocS4)
         runtime.checkConfigStampsNow(signaled: true)
@@ -1309,7 +1405,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1033", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1033 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1034", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1034 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2178,6 +2274,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                "S14: PreferencesMain attaches .contentShape(Rectangle()) to .buttonStyle(.plain) top tab buttons (#1)")
         expect(!prefsCoreSrc.contains("struct PunctuationStylePicker: View {\n    @ObservedObject")
                && !prefsCoreSrc.contains("struct CharacterSetPicker: View {\n    @ObservedObject")
+               && !prefsCoreSrc.contains("struct AssociatedPhraseSettingsSection: View {\n    @ObservedObject")
                && !prefsExtraSrc.contains("struct CandidateColorPickerRow: View {\n    @ObservedObject")
                && !prefsExtraSrc.contains(".onChange(of: store.phraseReadingMode)")
                && !prefsExtraSrc.contains("store.objectWillChange.send()"),
@@ -2386,6 +2483,194 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                    && !cjSavedDoc.hasKey("UseUiojklStrokeKeys")
                    && reloadedV1025.associatedPhrase,
                    "S14: v1.0.25 UseUiojklStrokeKeys defaults false, persists strictly on Generic-stroke5-cin, and Cangjie/Quick AssociatedPhrase mirror saves to ActivatedAroundFilters")
+
+            // v1.0.26: CustomAssociatedPhrases.txt parser (encodings, CSV/Chinese comma, Plane-2 𨋢,
+            //          4 MiB UTF-8 expansion cap, malformed rejection), AssociatedPhraseMode persistence,
+            //          Cancel safety, corrupt-file Reset, and UF_IMMUTABLE delete-error propagation.
+            do {
+                let isFail: (Data) -> Bool = { data in
+                    if case .failure = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(data) { return true }
+                    return false
+                }
+                expect(isFail(Data())
+                       && isFail(Data("我=\n".utf8))
+                       && isFail(Data("我\n".utf8))
+                       && isFail(Data("我們,大家\n".utf8))
+                       && isFail(Data([0xE6, 0x88, 0x91, 0x00, 0xE5, 0x80, 0x91])),
+                       "S14: v1.0.26 parseCustomAssociatedPhrasesBytes rejects empty, empty-tail, lone-char, embedded-comma Format-B, and NUL bytes")
+
+                // CSV / full-width commas (`，`, `、`) & idempotent round-trip
+                let csvSample = "我,們,國,家\n我,們,的,覺得,國,想,是,自己,在,不\n你，好，們\n他、們、人\n"
+                if case .success(let csvParsed) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(Data(csvSample.utf8)),
+                   case .success(let csvRoundTrip) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(Data(csvParsed.normalizedUtf8.utf8)) {
+                    expect(csvParsed.headCount == 3
+                           && csvParsed.tailCount == 14
+                           && csvParsed.normalizedUtf8.contains("我\t們,國,家,的,覺得,想,是,自己,在,不\n")
+                           && csvParsed.normalizedUtf8.contains("你\t好,們\n")
+                           && csvParsed.normalizedUtf8.contains("他\t們,人\n")
+                           && csvRoundTrip == csvParsed,
+                           "S14: v1.0.26 CSV/Chinese-comma parse normalizes and round-trips idempotently (heads=\(csvParsed.headCount), tails=\(csvParsed.tailCount))")
+                } else {
+                    expect(false, "S14: v1.0.26 CSV/Chinese-comma parse succeeded")
+                }
+
+                // UTF-8 BOM + comments + Format A + Format B + Plane-2 HKSCS `𨋢` (U+282E2)
+                let utf8BomPlane2 = "\u{FEFF}# comment\n; comment\n// comment\n我\t國,家\n我們\n搭𨋢\n𨋢\t門\n"
+                if case .success(let u8Parsed) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(Data(utf8BomPlane2.utf8)) {
+                    expect(u8Parsed.headCount == 3
+                           && u8Parsed.tailCount == 5
+                           && u8Parsed.normalizedUtf8.contains("我\t國,家,們\n")
+                           && u8Parsed.normalizedUtf8.contains("搭\t𨋢\n")
+                           && u8Parsed.normalizedUtf8.contains("𨋢\t門\n"),
+                           "S14: v1.0.26 UTF-8 BOM + Plane-2 HKSCS 𨋢 parses on Unicode-scalar boundaries (heads=\(u8Parsed.headCount), tails=\(u8Parsed.tailCount))")
+                } else {
+                    expect(false, "S14: v1.0.26 UTF-8 BOM + Plane-2 parse succeeded")
+                }
+
+                // UTF-16LE BOM, UTF-16BE BOM, Big5/CP950
+                var u16leBytes = Data([0xFF, 0xFE])
+                u16leBytes.append("我=家,國\n".data(using: .utf16LittleEndian) ?? Data())
+                var u16beBytes = Data([0xFE, 0xFF])
+                u16beBytes.append("我國\n我家\n".data(using: .utf16BigEndian) ?? Data())
+                let cp950Bytes = Data([0xA7, 0xDA, 0x09, 0xAE, 0x61, 0x2C, 0xB0, 0xEA, 0x0A])
+                let u16leOk: Bool = {
+                    if case .success(let p) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(u16leBytes) {
+                        return p.headCount == 1 && p.tailCount == 2 && p.normalizedUtf8 == "我\t家,國\n"
+                    }
+                    return false
+                }()
+                let u16beOk: Bool = {
+                    if case .success(let p) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(u16beBytes) {
+                        return p.headCount == 1 && p.tailCount == 2 && p.normalizedUtf8 == "我\t國,家\n"
+                    }
+                    return false
+                }()
+                let cp950Ok: Bool = {
+                    if case .success(let p) = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(cp950Bytes) {
+                        return p.headCount == 1 && p.tailCount == 2 && p.normalizedUtf8 == "我\t家,國\n"
+                    }
+                    return false
+                }()
+                expect(u16leOk && u16beOk && cp950Ok,
+                       "S14: v1.0.26 parseCustomAssociatedPhrasesBytes decodes UTF-16LE (\(u16leOk)), UTF-16BE (\(u16beOk)), and Big5/CP950 (\(cp950Ok))")
+
+                // < 4 MiB UTF-16LE CJK input expanding past 4 MiB normalized UTF-8 must be rejected cleanly
+                var bigUtf16Lines = ""
+                bigUtf16Lines.reserveCapacity(5500 * 280)
+                let tailPrefix15 = String(repeating: "文", count: 15)
+                var sixteenTails: [String] = []
+                for t in 0..<16 {
+                    if let sc = UnicodeScalar(0x4E00 + t) {
+                        sixteenTails.append(tailPrefix15 + String(sc))
+                    }
+                }
+                let joinedTails = sixteenTails.joined(separator: ",")
+                for h in 0..<5500 {
+                    if let sc = UnicodeScalar(0x4E00 + h) {
+                        bigUtf16Lines.append(String(sc))
+                        bigUtf16Lines.append("\t")
+                        bigUtf16Lines.append(joinedTails)
+                        bigUtf16Lines.append("\n")
+                    }
+                }
+                var u16Oversized = Data([0xFF, 0xFE])
+                u16Oversized.append(bigUtf16Lines.data(using: .utf16LittleEndian) ?? Data())
+                let rawUnder4MiB = u16Oversized.count < KeyKeyPlistStore.customAssociatedPhrasesMaxBytes
+                let rejectedExpansion = isFail(u16Oversized)
+                expect(rawUnder4MiB && rejectedExpansion,
+                       "S14: v1.0.26 rejects <4 MiB UTF-16LE input (\(u16Oversized.count) bytes) whose normalized UTF-8 exceeds 4 MiB")
+
+                // Dual-tab PreferencesStore + NSHostingView sync, Cancel safety, save/reload, corrupt Reset, and UF_IMMUTABLE delete error
+                let v26Dir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1026Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v26Dir, withIntermediateDirectories: true)
+                let v26Store = PreferencesStore(userDir: v26Dir, dataDir: dataDir)
+                offscreenWin.contentView = NSHostingView(rootView: PreferencesRootView(store: v26Store, onClose: {}))
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.06))
+
+                let defaultModeCanto = (v26Store.associatedPhraseMode == "Cantonese"
+                                        && v26Store.customAssocHeadCount == 0
+                                        && !v26Store.canResetCustomAssociatedPhrases)
+                let cp950SrcPath = (v26Dir as NSString).appendingPathComponent("import_cp950.txt")
+                try? cp950Bytes.write(to: URL(fileURLWithPath: cp950SrcPath))
+                let customOnDiskPath = KeyKeyPlistStore.pathForCustomAssociatedPhrases(userDir: v26Dir)
+
+                // Stage import + Written mode, then Cancel (loadAll) -> disk must stay untouched!
+                v26Store.selectTab(.general)
+                v26Store.deferredBinding(\.associatedPhrase).wrappedValue = true
+                v26Store.deferredBinding(\.associatedPhraseMode).wrappedValue = "Written"
+                v26Store.flushPendingViewActions()
+                let stagedBeforeCancel: Bool = {
+                    if case .success = v26Store.stageCustomAssociatedPhrases(from: cp950SrcPath) { return true }
+                    return false
+                }()
+                let cancelCleanBefore = !fm.fileExists(atPath: customOnDiskPath) && v26Store.isDirty
+                v26Store.loadAll()
+                let cancelRestored = (v26Store.associatedPhraseMode == "Cantonese"
+                                      && v26Store.customAssocHeadCount == 0
+                                      && !v26Store.isDirty
+                                      && !fm.fileExists(atPath: customOnDiskPath))
+                expect(defaultModeCanto && stagedBeforeCancel && cancelCleanBefore && cancelRestored,
+                       "S14: v1.0.26 staging custom table + mode stays in memory until Apply/OK and Cancel (loadAll) leaves disk clean")
+
+                // Enable + switch mode on Cangjie tab, verify General tab shares SSOT, stage & saveAll
+                v26Store.selectTab(.cangjie)
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                v26Store.deferredBinding(\.associatedPhrase).wrappedValue = true
+                v26Store.deferredBinding(\.associatedPhraseMode).wrappedValue = "Written"
+                v26Store.flushPendingViewActions()
+                _ = v26Store.stageCustomAssociatedPhrases(from: cp950SrcPath)
+                v26Store.selectTab(.general)
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                let savedV26 = v26Store.saveAll()
+                let savedGenDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v26Dir))
+                let savedCustomContent = (try? String(contentsOfFile: customOnDiskPath, encoding: .utf8)) ?? ""
+                let reloadedV26 = PreferencesStore(userDir: v26Dir, dataDir: dataDir)
+                expect(savedV26
+                       && savedGenDoc.getString("AssociatedPhraseMode") == "Written"
+                       && savedCustomContent == "我\t家,國\n"
+                       && reloadedV26.associatedPhrase
+                       && reloadedV26.associatedPhraseMode == "Written"
+                       && reloadedV26.customAssocHeadCount == 1
+                       && reloadedV26.customAssocTailCount == 2
+                       && reloadedV26.canResetCustomAssociatedPhrases,
+                       "S14: v1.0.26 saveAll persists AssociatedPhraseMode=Written + normalized CustomAssociatedPhrases.txt and reload restores counts cleanly")
+
+                // Reset + saveAll deletes CustomAssociatedPhrases.txt cleanly
+                reloadedV26.resetCustomAssociatedPhrases()
+                reloadedV26.associatedPhraseMode = "Cantonese"
+                let resetSaved = reloadedV26.saveAll()
+                expect(resetSaved
+                       && !fm.fileExists(atPath: customOnDiskPath)
+                       && !reloadedV26.canResetCustomAssociatedPhrases
+                       && KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v26Dir)).getString("AssociatedPhraseMode") == "Cantonese",
+                       "S14: v1.0.26 resetCustomAssociatedPhrases + saveAll removes CustomAssociatedPhrases.txt and resets mode to Cantonese")
+
+                // Corrupt on-disk CustomAssociatedPhrases.txt keeps Reset enabled and removes cleanly on saveAll
+                try? "我=\n".write(toFile: customOnDiskPath, atomically: true, encoding: .utf8)
+                let corruptStore = PreferencesStore(userDir: v26Dir, dataDir: dataDir)
+                let corruptCanReset = corruptStore.customAssocHeadCount == 0
+                    && corruptStore.customAssocHasFileOnDisk
+                    && corruptStore.canResetCustomAssociatedPhrases
+                corruptStore.resetCustomAssociatedPhrases()
+                let corruptCleared = corruptStore.saveAll() && !fm.fileExists(atPath: customOnDiskPath)
+                expect(corruptCanReset && corruptCleared,
+                       "S14: v1.0.26 corrupt hand-edited CustomAssociatedPhrases.txt keeps Reset enabled and deletes cleanly on saveAll")
+
+                // Immutable (UF_IMMUTABLE) CustomAssociatedPhrases.txt propagates deletion error (no silent swallow)
+                try? KeyKeyPlistStore.saveCustomAssociatedPhrasesAtomic(userDir: v26Dir, normalizedUtf8: "我\t們\n")
+                _ = Darwin.lchflags(customOnDiskPath, UInt32(UF_IMMUTABLE))
+                let lockedStore = PreferencesStore(userDir: v26Dir, dataDir: dataDir)
+                lockedStore.resetCustomAssociatedPhrases()
+                let lockedSaveResult = lockedStore.saveAll()
+                let lockedErrorShown = !lockedStore.saveErrorMessage.isEmpty && fm.fileExists(atPath: customOnDiskPath)
+                _ = Darwin.lchflags(customOnDiskPath, 0)
+                let unlockedSaveResult = lockedStore.saveAll() && !fm.fileExists(atPath: customOnDiskPath)
+                expect(!lockedSaveResult && lockedErrorShown && unlockedSaveResult,
+                       "S14: v1.0.26 immutable CustomAssociatedPhrases.txt surfaces deletion failure in saveErrorMessage and deletes cleanly once unlocked")
+            }
 
             offscreenWin.contentView = nil
         }

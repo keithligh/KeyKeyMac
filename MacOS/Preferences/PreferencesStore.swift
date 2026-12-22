@@ -45,6 +45,12 @@ public final class PreferencesStore: ObservableObject {
     @Published public var toggleImCtrlBackslash: Bool = true
     @Published public var simplifiedOutput: Bool = false
     @Published public var associatedPhrase: Bool = false
+    @Published public var associatedPhraseMode: String = "Cantonese"
+    @Published public var customAssocText: String = ""
+    @Published public var customAssocHeadCount: Int = 0
+    @Published public var customAssocTailCount: Int = 0
+    @Published public var customAssocHasFileOnDisk: Bool = false
+    @Published public var customAssocErrorMessage: String = ""
     @Published public var reverseLookupId: String = ""
     @Published public var oneKeyTriggerKey: String = ""
     @Published public var chineseConverterToggleKey: String = ""
@@ -162,6 +168,7 @@ public final class PreferencesStore: ObservableObject {
     private var smartDoc = KeyKeyPlistDocument()
     private var tradDoc = KeyKeyPlistDocument()
     private var genericDocs: [String: KeyKeyPlistDocument] = [:]
+    private var customAssocDirty: Bool = false
     private var suppressDirty = false
     private var pendingViewActions: [@MainActor (PreferencesStore) -> Void] = []
     private var isViewActionFlushScheduled = false
@@ -263,6 +270,28 @@ public final class PreferencesStore: ObservableObject {
         return selectedGenericId.caseInsensitiveCompare("Generic-stroke5-cin") == .orderedSame
     }
 
+    public var canResetCustomAssociatedPhrases: Bool {
+        return (customAssocHeadCount > 0 && !customAssocText.isEmpty) || customAssocHasFileOnDisk
+    }
+
+    public var customAssociatedPhrasesStatusText: String {
+        if customAssocHeadCount > 0 && !customAssocText.isEmpty {
+            return t(
+                "已載入 \(customAssocHeadCount) 個字頭（\(customAssocTailCount) 組詞尾，優先套用）",
+                "已加载 \(customAssocHeadCount) 个字头（\(customAssocTailCount) 组词尾，优先套用）",
+                "\(customAssocHeadCount) heads (\(customAssocTailCount) tails, top priority)"
+            )
+        }
+        if customAssocHasFileOnDisk {
+            return t(
+                "偵測到格式無效的自訂檔（可重設）",
+                "检测到格式无效的自定义文件（可重置）",
+                "Invalid custom file on disk (can reset)"
+            )
+        }
+        return t("未設定（使用內建詞庫）", "未设置（使用内置词库）", "None (built-in lexicon)")
+    }
+
     public func reverseLookupOptions() -> [KeyKeyLocalization.ReverseLookupOption] {
         var opts = KeyKeyLocalization.builtInReverseLookupOptions(lang: uiLang)
         for cin in genericModules where !cin.isBuiltIn {
@@ -329,6 +358,16 @@ public final class PreferencesStore: ObservableObject {
 
         let aroundFilters = generalDoc.getArray("ActivatedAroundFilters")
         associatedPhrase = aroundFilters.contains("AssociatedPhrase")
+        associatedPhraseMode = KeyKeyLocalization.normalizeAssociatedPhraseMode(
+            generalDoc.getString("AssociatedPhraseMode", defaultValue: "Cantonese")
+        )
+        let customAssocState = KeyKeyPlistStore.loadCustomAssociatedPhrasesState(userDir: userDir)
+        customAssocText = customAssocState.normalizedUtf8
+        customAssocHeadCount = customAssocState.headCount
+        customAssocTailCount = customAssocState.tailCount
+        customAssocHasFileOnDisk = customAssocState.fileExistsOnDisk
+        customAssocErrorMessage = ""
+        customAssocDirty = false
         bopomofoCorrection = aroundFilters.contains("BopomofoCorrection")
         reverseLookupId = aroundFilters.first(where: { $0.hasPrefix("ReverseLookup-") }) ?? ""
 
@@ -588,6 +627,8 @@ public final class PreferencesStore: ObservableObject {
             around.append(normalizedRev)
         }
         generalDoc.setArray("ActivatedAroundFilters", around)
+        let normAssocMode = KeyKeyLocalization.normalizeAssociatedPhraseMode(associatedPhraseMode)
+        generalDoc.setString("AssociatedPhraseMode", normAssocMode)
 
         generalDoc.setString("OneDimensionalCandidatePanelStyle", horizontalCandidatePanel ? "horizontal" : "vertical")
         generalDoc.setString("Win11ThemeMode", themeMode)
@@ -650,8 +691,17 @@ public final class PreferencesStore: ObservableObject {
             }
 
             try KeyKeyPlistStore.saveUserCannedCategoriesAtomic(userDir: userDir, categories: userCannedCategories)
+            if customAssocDirty {
+                try KeyKeyPlistStore.saveCustomAssociatedPhrasesAtomic(
+                    userDir: userDir,
+                    normalizedUtf8: customAssocText
+                )
+                customAssocHasFileOnDisk = !customAssocText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                customAssocDirty = false
+            }
             KeyKeyPlistStore.signalConfigReload(userDir: userDir)
             suppressDirty = true
+            associatedPhraseMode = normAssocMode
             highlightColor = normHighlight
             backgroundColor = normBg
             textColor = normText
@@ -666,6 +716,61 @@ public final class PreferencesStore: ObservableObject {
             )
             return false
         }
+    }
+
+    // MARK: - Custom Associated Phrases Table (`<user_dir>/CustomAssociatedPhrases.txt`, staged until Apply/OK)
+
+    @discardableResult
+    public func stageCustomAssociatedPhrases(from sourcePath: String) -> Result<KeyKeyCustomAssociatedPhrasesParsed, KeyKeyCinError> {
+        let trimmedPath = sourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fm = FileManager.default
+        guard !trimmedPath.isEmpty, fm.fileExists(atPath: trimmedPath) else {
+            let msg = t("找不到指定的自訂聯想詞檔案。", "找不到指定的自定义联想词文件。", "Selected custom associated-phrase file was not found.")
+            customAssocErrorMessage = msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        if let attrs = try? fm.attributesOfItem(atPath: trimmedPath),
+           let fileSize = attrs[.size] as? NSNumber,
+           fileSize.int64Value > Int64(KeyKeyPlistStore.customAssociatedPhrasesMaxBytes) {
+            let msg = t("檔案超過 4 MiB 上限。", "文件超过 4 MiB 上限。", "File exceeds the 4 MiB size limit.")
+            customAssocErrorMessage = t("無法匯入自訂聯想詞表：", "无法导入自定义联想词表：", "Could not import custom associated-phrase table: ") + msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        let rawData: Data
+        do {
+            rawData = try Data(contentsOf: URL(fileURLWithPath: trimmedPath))
+        } catch {
+            let msg = error.localizedDescription
+            customAssocErrorMessage = t("無法匯入自訂聯想詞表：", "无法导入自定义联想词表：", "Could not import custom associated-phrase table: ") + msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        let parsedResult = KeyKeyPlistStore.parseCustomAssociatedPhrasesBytes(rawData)
+        switch parsedResult {
+        case .success(let parsed):
+            customAssocText = parsed.normalizedUtf8
+            customAssocHeadCount = parsed.headCount
+            customAssocTailCount = parsed.tailCount
+            customAssocErrorMessage = ""
+            customAssocDirty = true
+            markDirty()
+        case .failure(let err):
+            customAssocErrorMessage = t("無法匯入自訂聯想詞表：", "无法导入自定义联想词表：", "Could not import custom associated-phrase table: ") + err.message
+        }
+        return parsedResult
+    }
+
+    public func resetCustomAssociatedPhrases() {
+        guard canResetCustomAssociatedPhrases else { return }
+        customAssocText = ""
+        customAssocHeadCount = 0
+        customAssocTailCount = 0
+        customAssocHasFileOnDisk = false
+        customAssocErrorMessage = ""
+        customAssocDirty = true
+        markDirty()
     }
 
     // MARK: - Custom .cin Import / Remove (preserves dirty state cleanly)

@@ -79,11 +79,40 @@ public struct KeyKeyCannedCategory: Equatable {
     }
 }
 
+public struct KeyKeyCustomAssociatedPhrasesParsed: Equatable {
+    public let normalizedUtf8: String
+    public let headCount: Int
+    public let tailCount: Int
+
+    public init(normalizedUtf8: String, headCount: Int, tailCount: Int) {
+        self.normalizedUtf8 = normalizedUtf8
+        self.headCount = headCount
+        self.tailCount = tailCount
+    }
+}
+
+public struct KeyKeyCustomAssociatedPhrasesDiskState: Equatable {
+    public let normalizedUtf8: String
+    public let headCount: Int
+    public let tailCount: Int
+    public let fileExistsOnDisk: Bool
+
+    public init(normalizedUtf8: String, headCount: Int, tailCount: Int, fileExistsOnDisk: Bool) {
+        self.normalizedUtf8 = normalizedUtf8
+        self.headCount = headCount
+        self.tailCount = tailCount
+        self.fileExistsOnDisk = fileExistsOnDisk
+    }
+}
+
 public enum KeyKeyPlistStore {
     /// Matches `EngineRust/src/engine.rs` `LOADER_IDENTIFIER` so macOS and Windows plists are 100% compatible.
     public static let vendorId = "com.keykeywin.KeyKey"
     public static let defaultPrimaryInputMethod = "SmartCantonese"
     public static let reloadGenMarkerFileName = ".keykey_reload_gen"
+    public static let customAssociatedPhrasesFileName = "CustomAssociatedPhrases.txt"
+    public static let associatedPhraseMaxTailsPerHead = 72
+    public static let customAssociatedPhrasesMaxBytes = 4 * 1024 * 1024
     public static let reloadNotificationName = Notification.Name("com.keithli.inputmethod.KeyKey.ReloadConfig")
     public static let openPreferencesTabNotification = Notification.Name("com.keithli.inputmethod.KeyKey.OpenPreferencesTab")
 
@@ -255,6 +284,231 @@ public enum KeyKeyPlistStore {
         let root: [String: Any] = ["CannedMessages": list]
         let xmlData = try PropertyListSerialization.data(fromPropertyList: root, format: .xml, options: 0)
         try xmlData.write(to: url, options: .atomic)
+    }
+
+    public static func pathForCustomAssociatedPhrases(userDir: String) -> String {
+        return (userDir as NSString).appendingPathComponent(customAssociatedPhrasesFileName)
+    }
+
+    private static func isCustomAssocTrimWhitespace(_ scalar: UnicodeScalar) -> Bool {
+        return scalar.properties.isWhitespace || scalar.value == 0x3000
+    }
+
+    private static func isCustomAssocControl(_ scalar: UnicodeScalar) -> Bool {
+        return scalar.value <= 0x001F || (scalar.value >= 0x007F && scalar.value <= 0x009F)
+    }
+
+    private static func isCustomAssocHeadDelimiter(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x0020, 0x0009, 0x3000, 0x003D, 0x003A, 0xFF1A, 0x002C, 0xFF0C, 0x3001:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isCustomAssocTailSeparator(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x002C, 0xFF0C, 0x3001, 0x0009, 0x0020, 0x3000:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Strict 1:1 parser/normalizer for `<user_dir>/CustomAssociatedPhrases.txt` matching
+    /// `EngineRust/src/engine.rs` (`parse_custom_associated_phrases_bytes`) and
+    /// `KeyKeyWin/WindowsModern/Preferences/PlistStore.cs` (`TryParseCustomAssociatedPhrasesBytes`).
+    /// Operates on Unicode scalars so Plane-2 HKSCS characters (e.g. `𨋢`) and <=16-scalar limits match Rust & C#.
+    public static func parseCustomAssociatedPhrasesBytes(
+        _ data: Data
+    ) -> Result<KeyKeyCustomAssociatedPhrasesParsed, KeyKeyCinError> {
+        if data.isEmpty {
+            return .failure(KeyKeyCinError("The custom associated-phrase file is empty."))
+        }
+        if data.count > customAssociatedPhrasesMaxBytes {
+            return .failure(KeyKeyCinError("The custom associated-phrase file exceeds the 4 MiB size limit."))
+        }
+
+        let decoded: String
+        switch KeyKeyCinHelper.decodeTraditionalTextBytes(data) {
+        case .success(let s): decoded = s
+        case .failure(let err): return .failure(err)
+        }
+        if decoded.unicodeScalars.contains("\0") {
+            return .failure(KeyKeyCinError("Binary NUL character detected in custom associated-phrase file."))
+        }
+
+        let normalizedLines = decoded
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+
+        var headOrder: [String] = []
+        var headMap: [String: [String]] = [:]
+        var headSeen: [String: Set<String>] = [:]
+
+        var lineNum = 0
+        for rawLine in normalizedLines {
+            lineNum += 1
+            var scalars = Array(rawLine.unicodeScalars)
+            if lineNum == 1 && scalars.first?.value == 0xFEFF {
+                scalars.removeFirst()
+            }
+
+            var start = 0
+            var end = scalars.count
+            while start < end && isCustomAssocTrimWhitespace(scalars[start]) { start += 1 }
+            while end > start && isCustomAssocTrimWhitespace(scalars[end - 1]) { end -= 1 }
+            if start >= end { continue }
+
+            let first = scalars[start]
+            if first == "#" || first == ";" ||
+                (end - start >= 2 && first == "/" && scalars[start + 1] == "/") {
+                continue
+            }
+
+            if isCustomAssocControl(first) {
+                return .failure(KeyKeyCinError("Line \(lineNum) contains an invalid control character."))
+            }
+
+            let afterStart = start + 1
+            if afterStart >= end {
+                return .failure(KeyKeyCinError("Line \(lineNum) is incomplete (expected a 2+ character phrase or 'head<TAB>tail1,tail2')."))
+            }
+
+            let head = String(first)
+            if headMap[head] == nil {
+                headOrder.append(head)
+                headMap[head] = []
+                headSeen[head] = Set<String>()
+            }
+
+            var tails = headMap[head] ?? []
+            var seen = headSeen[head] ?? Set<String>()
+
+            if isCustomAssocHeadDelimiter(scalars[afterStart]) {
+                var rPos = afterStart
+                while rPos < end && isCustomAssocHeadDelimiter(scalars[rPos]) { rPos += 1 }
+                if rPos >= end {
+                    return .failure(KeyKeyCinError("Line \(lineNum) has no continuation tails after the delimiter."))
+                }
+                let parts = scalars[rPos..<end].split(whereSeparator: isCustomAssocTailSeparator)
+                if parts.isEmpty {
+                    return .failure(KeyKeyCinError("Line \(lineNum) has no valid continuation tails."))
+                }
+                for part in parts {
+                    if part.isEmpty || part.count > 16 || part.contains(where: isCustomAssocControl) {
+                        return .failure(KeyKeyCinError("Line \(lineNum) contains an invalid or overly long tail (>16 characters)."))
+                    }
+                    let tok = String(String.UnicodeScalarView(part))
+                    if tails.count < associatedPhraseMaxTailsPerHead && seen.insert(tok).inserted {
+                        tails.append(tok)
+                    }
+                }
+            } else {
+                let afterSlice = scalars[afterStart..<end]
+                if afterSlice.contains(where: { isCustomAssocTrimWhitespace($0) || isCustomAssocTailSeparator($0) }) {
+                    return .failure(KeyKeyCinError("Line \(lineNum) contains unexpected whitespace or delimiter inside a phrase."))
+                }
+                if afterSlice.isEmpty || afterSlice.count > 16 || afterSlice.contains(where: isCustomAssocControl) {
+                    return .failure(KeyKeyCinError("Line \(lineNum) contains an invalid or overly long phrase (>17 characters)."))
+                }
+                let tail = String(String.UnicodeScalarView(afterSlice))
+                if tails.count < associatedPhraseMaxTailsPerHead && seen.insert(tail).inserted {
+                    tails.append(tail)
+                }
+            }
+
+            headMap[head] = tails
+            headSeen[head] = seen
+        }
+
+        var output = ""
+        var totalHeads = 0
+        var totalTails = 0
+        for h in headOrder {
+            guard let list = headMap[h], !list.isEmpty else { continue }
+            totalHeads += 1
+            totalTails += list.count
+            output.append(h)
+            output.append("\t")
+            output.append(list.joined(separator: ","))
+            output.append("\n")
+        }
+
+        if totalHeads == 0 || totalTails == 0 {
+            return .failure(KeyKeyCinError("No valid associated-phrase entries were found in the file."))
+        }
+        if output.utf8.count > customAssociatedPhrasesMaxBytes {
+            return .failure(KeyKeyCinError("The custom associated-phrase file exceeds the 4 MiB normalized UTF-8 size limit."))
+        }
+
+        return .success(KeyKeyCustomAssociatedPhrasesParsed(
+            normalizedUtf8: output,
+            headCount: totalHeads,
+            tailCount: totalTails
+        ))
+    }
+
+    public static func loadCustomAssociatedPhrasesState(userDir: String) -> KeyKeyCustomAssociatedPhrasesDiskState {
+        let path = pathForCustomAssociatedPhrases(userDir: userDir)
+        let exists = FileManager.default.fileExists(atPath: path)
+        guard exists else {
+            return KeyKeyCustomAssociatedPhrasesDiskState(
+                normalizedUtf8: "",
+                headCount: 0,
+                tailCount: 0,
+                fileExistsOnDisk: false
+            )
+        }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              case .success(let parsed) = parseCustomAssociatedPhrasesBytes(data) else {
+            return KeyKeyCustomAssociatedPhrasesDiskState(
+                normalizedUtf8: "",
+                headCount: 0,
+                tailCount: 0,
+                fileExistsOnDisk: true
+            )
+        }
+        return KeyKeyCustomAssociatedPhrasesDiskState(
+            normalizedUtf8: parsed.normalizedUtf8,
+            headCount: parsed.headCount,
+            tailCount: parsed.tailCount,
+            fileExistsOnDisk: true
+        )
+    }
+
+    public static func saveCustomAssociatedPhrasesAtomic(userDir: String, normalizedUtf8: String) throws {
+        let path = pathForCustomAssociatedPhrases(userDir: userDir)
+        let fm = FileManager.default
+        if normalizedUtf8.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard fm.fileExists(atPath: path) else { return }
+            do {
+                try fm.removeItem(atPath: path)
+            } catch let err as NSError {
+                if (err.domain == NSCocoaErrorDomain && err.code == NSFileNoSuchFileError) ||
+                    (err.domain == NSPOSIXErrorDomain && err.code == Int(ENOENT)) {
+                    return
+                }
+                throw err
+            }
+            return
+        }
+
+        try fm.createDirectory(atPath: userDir, withIntermediateDirectories: true)
+        let tmpPath = "\(path).\(getpid()).\(UUID().uuidString).tmp"
+        do {
+            try Data(normalizedUtf8.utf8).write(to: URL(fileURLWithPath: tmpPath))
+            if Darwin.rename(tmpPath, path) != 0 {
+                let errCode = errno
+                try? fm.removeItem(atPath: tmpPath)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errCode))
+            }
+        } catch {
+            try? fm.removeItem(atPath: tmpPath)
+            throw error
+        }
     }
 
     public static func readReloadGenToken(userDir: String) -> String {

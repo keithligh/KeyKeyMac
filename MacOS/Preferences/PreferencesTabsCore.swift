@@ -41,6 +41,69 @@ struct CharacterSetPicker: View {
     }
 }
 
+/// Shared leaf controls for AssociatedPhrase toggle, lexicon mode selector, and custom table Import/Reset.
+/// Omits `@ObservedObject` per LEARNINGS.md #9 so parent tabs remain the single SwiftUI subscription owner.
+struct AssociatedPhraseSettingsSection: View {
+    let store: PreferencesStore
+    let toggleLabel: String
+    let isEnabled: Bool
+    let canResetCustom: Bool
+    let statusText: String
+    let errorMessage: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(toggleLabel, isOn: store.deferredBinding(\.associatedPhrase))
+
+            Picker(
+                store.t("聯想詞庫模式：", "联想词库模式：", "Assoc. Phrase Mode:"),
+                selection: store.deferredBinding(\.associatedPhraseMode)
+            ) {
+                ForEach(KeyKeyLocalization.associatedPhraseModes(lang: store.uiLang), id: \.key) { opt in
+                    Text(opt.label).tag(opt.key)
+                }
+            }
+            .disabled(!isEnabled)
+
+            HStack(spacing: 8) {
+                Text(store.t("自訂聯想詞表：", "自定义联想词表：", "Custom Phrase Table:"))
+                Button(store.t("匯入詞表...", "导入词表...", "Import...")) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = []
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    panel.message = store.t(
+                        "匯入自訂聯想詞表（支援 .txt / .tsv / .csv，UTF-8 / UTF-16 / Big5）",
+                        "导入自定义联想词表（支持 .txt / .tsv / .csv，UTF-8 / UTF-16 / Big5）",
+                        "Import Custom Associated Phrases Table (.txt / .tsv / .csv, UTF-8 / UTF-16 / Big5)"
+                    )
+                    if panel.runModal() == .OK, let url = panel.url {
+                        store.deferViewAction { _ = $0.stageCustomAssociatedPhrases(from: url.path) }
+                    }
+                }
+                .disabled(!isEnabled)
+
+                Button(store.t("重設", "重置", "Reset")) {
+                    store.deferViewAction { $0.resetCustomAssociatedPhrases() }
+                }
+                .disabled(!isEnabled || !canResetCustom)
+
+                Text(statusText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 // MARK: - Tab 1: General
 
 struct GeneralTabView: View {
@@ -92,7 +155,14 @@ struct GeneralTabView: View {
 
                         Toggle(store.t("簡體中文輸出 (OpenCC)", "简体中文输出 (OpenCC)", "Simplified Chinese Output (OpenCC)"), isOn: store.deferredBinding(\.simplifiedOutput))
 
-                        Toggle(store.t("啟用聯想詞 (Shift + 1..9)", "启用联想词 (Shift + 1..9)", "Enable Associated Phrases (Shift + 1..9)"), isOn: store.deferredBinding(\.associatedPhrase))
+                        AssociatedPhraseSettingsSection(
+                            store: store,
+                            toggleLabel: store.t("啟用聯想詞 (Shift + 1..9)", "启用联想词 (Shift + 1..9)", "Enable Associated Phrases (Shift + 1..9)"),
+                            isEnabled: store.associatedPhrase,
+                            canResetCustom: store.canResetCustomAssociatedPhrases,
+                            statusText: store.customAssociatedPhrasesStatusText,
+                            errorMessage: store.customAssocErrorMessage
+                        )
 
                         let revOptions = store.reverseLookupOptions()
                         let isCustomRev = !store.reverseLookupId.isEmpty && !revOptions.contains(where: { $0.key == store.reverseLookupId })
@@ -312,9 +382,13 @@ struct CangjieSimplexTabView: View {
                         Toggle(store.t("組字錯誤時清除字根", "组字错误时清除字根", "Clear Reading Buffer on Error"), isOn: store.deferredBinding(\.simplexClearOnError))
                         PunctuationStylePicker(store: store, selection: store.deferredBinding(\.simplexPunctStyle))
                         CharacterSetPicker(store: store, selection: store.deferredBinding(\.simplexCharSet))
-                        Toggle(
-                            store.t("啟用聯想詞（選字後按 Shift + 1–9 選詞）", "启用联想词（选字后按 Shift + 1–9 选词）", "Enable Associated Phrases (Shift + 1–9)"),
-                            isOn: store.deferredBinding(\.associatedPhrase)
+                        AssociatedPhraseSettingsSection(
+                            store: store,
+                            toggleLabel: store.t("啟用聯想詞（選字後按 Shift + 1–9 選詞）", "启用联想词（选字后按 Shift + 1–9 选词）", "Enable Associated Phrases (Shift + 1–9)"),
+                            isEnabled: store.associatedPhrase,
+                            canResetCustom: store.canResetCustomAssociatedPhrases,
+                            statusText: store.customAssociatedPhrasesStatusText,
+                            errorMessage: store.customAssocErrorMessage
                         )
                     }
                     .padding(6)

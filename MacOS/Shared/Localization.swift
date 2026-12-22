@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.25"
+    public static let appVersion = "1.0.26"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.25):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.26):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -187,6 +187,34 @@ public enum KeyKeyLocalization {
             return "BIG-5"
         }
         return trimmed
+    }
+
+    public struct AssociatedPhraseModeOption: Equatable {
+        public let key: String
+        public let label: String
+    }
+
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.26):
+    /// Cantonese Everyday default first, Traditional Written Chinese second.
+    public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
+        return [
+            AssociatedPhraseModeOption(
+                key: "Cantonese",
+                label: t(lang, zhHK: "廣東話口語優先（預設）", zhCN: "广东话口语优先（默认）", en: "Cantonese Everyday (Default)")
+            ),
+            AssociatedPhraseModeOption(
+                key: "Written",
+                label: t(lang, zhHK: "傳統書面語", zhCN: "传统书面语", en: "Traditional Written Chinese")
+            )
+        ]
+    }
+
+    public static func normalizeAssociatedPhraseMode(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare("Written") == .orderedSame {
+            return "Written"
+        }
+        return "Cantonese"
     }
 
     public struct CandidateColorOption: Equatable {

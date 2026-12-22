@@ -95,8 +95,12 @@ public enum KeyKeyCinHelper {
     }
 
     public static func decodeCinBytes(_ data: Data) -> Result<String, KeyKeyCinError> {
+        return decodeTraditionalTextBytes(data)
+    }
+
+    public static func decodeTraditionalTextBytes(_ data: Data) -> Result<String, KeyKeyCinError> {
         if data.isEmpty {
-            return .failure(KeyKeyCinError("The .cin file is empty."))
+            return .failure(KeyKeyCinError("The text file is empty."))
         }
         let bytes = [UInt8](data)
 
@@ -104,7 +108,7 @@ public enum KeyKeyCinHelper {
         if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
             let slice = Array(bytes[3...])
             if slice.contains(0) {
-                return .failure(KeyKeyCinError("Binary NUL byte detected in UTF-8 .cin file."))
+                return .failure(KeyKeyCinError("Binary NUL byte detected in UTF-8 file."))
             }
             if let s = String(bytes: slice, encoding: .utf8) {
                 return .success(s)
@@ -115,10 +119,13 @@ public enum KeyKeyCinHelper {
         // 2. UTF-16LE BOM
         if bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
             guard bytes.count % 2 == 0 else {
-                return .failure(KeyKeyCinError("Invalid odd-length UTF-16LE encoding."))
+                return .failure(KeyKeyCinError("Truncated UTF-16LE encoding."))
             }
             let payload = Data(bytes[2...])
-            if let s = String(data: payload, encoding: .utf16LittleEndian), !s.utf16.contains(0) {
+            if let s = String(data: payload, encoding: .utf16LittleEndian) {
+                if s.utf16.contains(0) {
+                    return .failure(KeyKeyCinError("Binary NUL code unit detected in UTF-16LE file."))
+                }
                 return .success(s)
             }
             return .failure(KeyKeyCinError("Invalid UTF-16LE encoding."))
@@ -127,10 +134,13 @@ public enum KeyKeyCinHelper {
         // 3. UTF-16BE BOM
         if bytes.count >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
             guard bytes.count % 2 == 0 else {
-                return .failure(KeyKeyCinError("Invalid odd-length UTF-16BE encoding."))
+                return .failure(KeyKeyCinError("Truncated UTF-16BE encoding."))
             }
             let payload = Data(bytes[2...])
-            if let s = String(data: payload, encoding: .utf16BigEndian), !s.utf16.contains(0) {
+            if let s = String(data: payload, encoding: .utf16BigEndian) {
+                if s.utf16.contains(0) {
+                    return .failure(KeyKeyCinError("Binary NUL code unit detected in UTF-16BE file."))
+                }
                 return .success(s)
             }
             return .failure(KeyKeyCinError("Invalid UTF-16BE encoding."))
@@ -138,7 +148,7 @@ public enum KeyKeyCinHelper {
 
         // Reject raw NUL
         if bytes.contains(0) {
-            return .failure(KeyKeyCinError("Binary NUL byte detected; file is not a valid text .cin table."))
+            return .failure(KeyKeyCinError("Binary NUL byte detected; file is not a valid plain-text file."))
         }
 
         // 4. Strict UTF-8
