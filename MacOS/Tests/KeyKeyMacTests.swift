@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.31-win11-2026", "S2: Lexicon version == 1.0.31-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.32-win11-2026", "S2: Lexicon version == 1.0.32-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -1786,7 +1786,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1040", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1040 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1041", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1041 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -3118,6 +3118,361 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 runtime.checkConfigStampsNow(signaled: true)
             }
 
+            // 13m. v1.0.32 (GitHub Issue #34): Opt-in CommitRawAsciiOnShiftToggle across all 4 IM families,
+            //      Full-Width & TC2SC, Generic Shift+Return parity, Numpad Stroke5, Tone-1 Space / Backspace,
+            //      and strict non-Shift caller isolation.
+            do {
+                let v32Dir = URL(fileURLWithPath: tempUser).appendingPathComponent("Issue34ShiftRawAsciiV1032", isDirectory: true).path
+                try? fm.createDirectory(atPath: v32Dir, withIntermediateDirectories: true)
+                let v32GenPlist = KeyKeyPlistStore.pathForModule(userDir: v32Dir)
+
+                func writeV32Plist(
+                    primary: String = "SmartCantonese",
+                    ignoreShift: Bool = false,
+                    commitRaw: Bool = false,
+                    capsAlpha: Bool = false,
+                    simplified: Bool = false
+                ) {
+                    let doc = KeyKeyPlistDocument()
+                    doc.setString("PrimaryInputMethod", primary)
+                    doc.setBool("IgnoreShiftAsAlphanumericModeToggleKey", ignoreShift)
+                    doc.setBool("CommitRawAsciiOnShiftToggle", commitRaw)
+                    doc.setBool("EnablesCapsLockAsAlphanumericModeToggle", capsAlpha)
+                    doc.setArray("ActivatedOutputFilters", simplified ? ["ChineseCharacterConvertor-TC2SC"] : [])
+                    doc.setArray("ActivatedAroundFilters", [])
+                    try? KeyKeyPlistStore.saveAtomic(path: v32GenPlist, doc: doc)
+                }
+
+                writeV32Plist(commitRaw: false)
+                let rt32 = KeyKeyRuntime(dataDir: dataDir, userDir: v32Dir, localeOverride: "zh_HK")
+                expect(rt32.isInitialized && !rt32.appearanceSettings.commitRawAsciiOnShiftToggle,
+                       "S13m: v1.0.32 runtime initializes with CommitRawAsciiOnShiftToggle == false by default")
+                let s32 = rt32.createSession()
+                s32.activate()
+
+                var fakeClock: TimeInterval = 500.0
+                func tapBareShift(_ sess: KeyKeySession) -> KeyKeyStepSnapshot {
+                    fakeClock += 1.0
+                    let dn = sess.handleMacKey(
+                        MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift], isFlagsChanged: true),
+                        now: fakeClock
+                    )
+                    let upTest = sess.handleMacKey(
+                        MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], isFlagsChanged: true),
+                        testOnly: true,
+                        now: fakeClock + 0.05
+                    )
+                    // Also verify shiftTapAccepted latch survives across 300ms boundary after testOnly accepted it
+                    let up = sess.handleMacKey(
+                        MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], isFlagsChanged: true),
+                        now: fakeClock + 0.35
+                    )
+                    expect(!dn.handled && upTest.handled, "S13m: bare Shift down does not eat key and testOnly latches Shift-up")
+                    return up
+                }
+
+                func returnToChinese(_ sess: KeyKeySession) {
+                    if sess.isAlphanumericMode() {
+                        _ = tapBareShift(sess)
+                    }
+                }
+
+                // (1) Default CommitRawAsciiOnShiftToggle = false: classic Chinese residue in SmartCantonese & Generic discard
+                _ = typeAsciiOV(s32, "ngo")
+                let classicCanto = tapBareShift(s32)
+                expect(classicCanto.handled && classicCanto.committedText == "我" && s32.isAlphanumericMode(),
+                       "S13m(1): CommitRawAsciiOnShiftToggle=false commits classic Chinese residue '我' on bare Shift (got '\(classicCanto.committedText)')")
+                returnToChinese(s32)
+
+                expect(rt32.setPrimaryInputMethod("Generic-cj-cin"), "S13m(1): switch to Generic-cj-cin")
+                _ = typeAsciiOV(s32, "gi")
+                let classicCj = tapBareShift(s32)
+                expect(classicCj.handled && classicCj.committedText.isEmpty && !s32.isComposing && s32.isAlphanumericMode(),
+                       "S13m(1): CommitRawAsciiOnShiftToggle=false discards Generic-cj-cin radicals on bare Shift (got '\(classicCj.committedText)')")
+                returnToChinese(s32)
+
+                // (2) SmartCantonese with CommitRawAsciiOnShiftToggle = true
+                writeV32Plist(primary: "SmartCantonese", ignoreShift: false, commitRaw: true)
+                rt32.checkConfigStampsNow(signaled: true)
+                expect(rt32.appearanceSettings.commitRawAsciiOnShiftToggle,
+                       "S13m(2): Live reload picks up CommitRawAsciiOnShiftToggle = true")
+
+                // Unpinned: github, foo.bar, heungHk, xi'an
+                for expected in ["github", "foo.bar", "xi'an"] {
+                    _ = typeAsciiOV(s32, expected)
+                    let res = tapBareShift(s32)
+                    expect(res.handled && res.committedText == expected && !s32.isComposing && s32.isAlphanumericMode(),
+                           "S13m(2): SmartCantonese '\(expected)' + bare Shift commits '\(expected)' (got '\(res.committedText)')")
+                    returnToChinese(s32)
+                }
+
+                _ = typeAsciiOV(s32, "heung")
+                _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "H")), modifiers: UInt32(KK_MOD_SHIFT))
+                _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "k")), modifiers: 0)
+                let heungHkRes = tapBareShift(s32)
+                expect(heungHkRes.handled && heungHkRes.committedText == "heungHk" && s32.isAlphanumericMode(),
+                       "S13m(2): SmartCantonese 'heungHk' + bare Shift commits 'heungHk' (got '\(heungHkRes.committedText)')")
+                returnToChinese(s32)
+
+                // Pinned '我' + 'github.com' -> '我github.com'
+                // On 'ngogit', '我' spans 0..3 leaving 'git' unpinned; appending 'hub.com' yields '我github.com'.
+                let (_, ngogitSnap) = typeAsciiOV(s32, "ngogit")
+                if let ngoIdx = ngogitSnap.candidates.firstIndex(of: "我") {
+                    _ = s32.selectCandidate(pageLocalIndex: ngoIdx)
+                } else {
+                    _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                }
+                let pinnedStillComposing = s32.isComposing
+                _ = typeAsciiOV(s32, "hub.com")
+                let pinnedGit = tapBareShift(s32)
+                expect(pinnedStillComposing && pinnedGit.handled && pinnedGit.committedText == "我github.com" && s32.isAlphanumericMode(),
+                       "S13m(2): SmartCantonese pinned '我' + 'github.com' + bare Shift -> '我github.com' (got '\(pinnedGit.committedText)')")
+                returnToChinese(s32)
+
+                // Pinned '我' + ',' + 'github.com' -> '我，github.com'
+                _ = typeAsciiOV(s32, "ngo,")
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_LEFT), modifiers: 0)
+                let leftSnap = s32.handleOVKey(keyCode: UInt32(KK_KEY_LEFT), modifiers: 0)
+                if let ngoIdx = leftSnap.candidates.firstIndex(of: "我") {
+                    _ = s32.selectCandidate(pageLocalIndex: ngoIdx)
+                } else {
+                    _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                }
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_END), modifiers: 0)
+                _ = typeAsciiOV(s32, "github.com")
+                let pinnedPunctGit = tapBareShift(s32)
+                expect(pinnedPunctGit.handled && pinnedPunctGit.committedText == "我，github.com" && s32.isAlphanumericMode(),
+                       "S13m(2): SmartCantonese pinned '我' + ',' + 'github.com' + bare Shift -> '我，github.com' (got '\(pinnedPunctGit.committedText)')")
+                returnToChinese(s32)
+
+                // Simplified Chinese (TC2SC): pinned '東亞' + 'git' -> '东亚git'
+                rt32.setSimplifiedChineseEnabled(true)
+                let (_, dungSnap) = typeAsciiOV(s32, "dungaag")
+                if let eaIdx = dungSnap.candidates.firstIndex(where: { $0 == "東亞" || $0 == "东亚" }) {
+                    _ = s32.selectCandidate(pageLocalIndex: eaIdx)
+                } else {
+                    _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                }
+                _ = typeAsciiOV(s32, "it")
+                let tc2scGit = tapBareShift(s32)
+                expect(tc2scGit.handled && tc2scGit.committedText == "东亚git" && s32.isAlphanumericMode(),
+                       "S13m(2): SmartCantonese TC2SC pinned '東亞' + 'git' + bare Shift -> '东亚git' (got '\(tc2scGit.committedText)')")
+                rt32.setSimplifiedChineseEnabled(false)
+                returnToChinese(s32)
+
+                // Full-Width ASCII conversion preserving leading pinned CJK: pinned '我' + 'git' -> '我ｇｉｔ'
+                s32.setFullWidthMode(true)
+                let (_, fwNgogitSnap) = typeAsciiOV(s32, "ngogit")
+                if let ngoIdx = fwNgogitSnap.candidates.firstIndex(of: "我") {
+                    _ = s32.selectCandidate(pageLocalIndex: ngoIdx)
+                } else {
+                    _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                }
+                let fwStillComposing = s32.isComposing
+                let fwPinned = tapBareShift(s32)
+                expect(fwStillComposing && fwPinned.handled && fwPinned.committedText == "我\u{FF47}\u{FF49}\u{FF54}" && s32.isAlphanumericMode(),
+                       "S13m(2): Full-Width bare Shift converts ASCII tail while preserving pinned CJK ('我ｇｉｔ', got '\(fwPinned.committedText)')")
+                s32.setFullWidthMode(false)
+                returnToChinese(s32)
+
+                // End-to-end IMKInputController flow: 'git' -> bare Shift -> 'hub' passes through in English mode
+                do {
+                    gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
+                    gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", false)
+                    gDocS13.setBool("CommitRawAsciiOnShiftToggle", true)
+                    gDocS13.setBool("EnablesCapsLockAsAlphanumericModeToggle", false)
+                    gDocS13.setArray("ActivatedAroundFilters", [])
+                    try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                    runtime.checkConfigStampsNow(signaled: true)
+
+                    let client = TestIMKTextInputClient()
+                    if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                        testApp.idleSession?.setAlphanumericMode(false)
+                        testApp.idleSession?.setFullWidthMode(false)
+                        ctrl.activateServer(client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x05, characters: "g"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x22, characters: "i"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x11, characters: "t"), client: client)
+                        let composingBefore = !client.markedText.isEmpty && testApp.candidatePanel.isVisible
+                        let t0 = ProcessInfo.processInfo.systemUptime
+                        _ = ctrl.handle(makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift], timestamp: t0), client: client)
+                        let shiftHandled = ctrl.handle(makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], timestamp: t0 + 0.04), client: client)
+                        let hPass = !ctrl.handle(makeKeyDownEvent(keyCode: 0x04, characters: "h"), client: client)
+                        let uPass = !ctrl.handle(makeKeyDownEvent(keyCode: 0x20, characters: "u"), client: client)
+                        let bPass = !ctrl.handle(makeKeyDownEvent(keyCode: 0x0B, characters: "b"), client: client)
+                        expect(composingBefore && shiftHandled && client.committed == "git" && client.markedText.isEmpty && !testApp.candidatePanel.isVisible && hPass && uPass && bPass,
+                               "S13m(2): IMKInputController 'git' -> bare Shift commits 'git', clears UI, and passes 'hub' through in English mode (committed='\(client.committed)')")
+
+                        // Caller isolation via Floating Bar [中/英] click: 'ngo' commits Chinese residue '我' (never 'ngo')
+                        _ = ctrl.handle(makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift], timestamp: t0 + 0.5), client: client)
+                        _ = ctrl.handle(makeFlagsChangedEvent(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], timestamp: t0 + 0.54), client: client)
+                        client.committed = ""
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2D, characters: "n"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x05, characters: "g"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x1F, characters: "o"), client: client)
+                        testApp.floatingBar.onToggleAlpha?()
+                        expect(client.committed == "我",
+                               "S13m(5): Floating Bar [中/英] click keeps Chinese residue '我' when CommitRawAsciiOnShiftToggle=true (got '\(client.committed)')")
+
+                        ctrl.deactivateServer(client)
+                        testApp.hideAllPanels()
+                    } else {
+                        expect(false, "S13m(2): KeyKeyInputController initialized")
+                    }
+                    gDocS13.setBool("IgnoreShiftAsAlphanumericModeToggleKey", true)
+                    gDocS13.setBool("CommitRawAsciiOnShiftToggle", false)
+                    try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                    runtime.checkConfigStampsNow(signaled: true)
+                }
+
+                // (3) Generic .cin: Cangjie 'git' (Shift & Shift+Return), Quick 2-key 'nl', Stroke5 Numpad 9,4
+                expect(rt32.setPrimaryInputMethod("Generic-cj-cin"), "S13m(3): switch to Generic-cj-cin")
+                _ = typeAsciiOV(s32, "git")
+                let cjShift = tapBareShift(s32)
+                expect(cjShift.handled && cjShift.committedText == "git" && s32.isAlphanumericMode(),
+                       "S13m(3): Generic-cj-cin 'git' + bare Shift -> 'git' & English (got '\(cjShift.committedText)')")
+                returnToChinese(s32)
+
+                _ = typeAsciiOV(s32, "git")
+                let shiftRetInput = MacKeyInput(keyCode: MacKeyTranslator.vkReturn, characters: "\r", modifierFlags: [.shift])
+                let cjShiftRetTest = s32.testMacKey(shiftRetInput)
+                let cjShiftRet = s32.handleMacKey(shiftRetInput)
+                expect(cjShiftRetTest && cjShiftRet.handled && cjShiftRet.committedText == "git" && !s32.isAlphanumericMode(),
+                       "S13m(3): Generic-cj-cin 'git' + Shift+Return -> 'git' & stays in Chinese (got '\(cjShiftRet.committedText)')")
+
+                expect(rt32.setPrimaryInputMethod("Generic-simplex-cin"), "S13m(3): switch to Generic-simplex-cin")
+                _ = typeAsciiOV(s32, "nl")
+                let quickPanelOpen = s32.isCandidateVisible
+                let quickShift = tapBareShift(s32)
+                expect(quickPanelOpen && quickShift.handled && quickShift.committedText == "nl" && !s32.isCandidateVisible && s32.isAlphanumericMode(),
+                       "S13m(3): Quick 2-key open panel 'nl' + bare Shift -> 'nl' & English (got '\(quickShift.committedText)')")
+                returnToChinese(s32)
+
+                let stroke5Plist32 = KeyKeyPlistStore.pathForModule(userDir: v32Dir, moduleSuffix: "Generic-stroke5-cin")
+                let s5Doc32 = KeyKeyPlistDocument()
+                s5Doc32.setBool("UseNumpadStrokeKeys", true)
+                s5Doc32.setBool("ComposeWhileTyping", true)
+                try? KeyKeyPlistStore.saveAtomic(path: stroke5Plist32, doc: s5Doc32)
+                rt32.checkConfigStampsNow(signaled: true)
+                expect(rt32.setPrimaryInputMethod("Generic-stroke5-cin"), "S13m(3): switch to Generic-stroke5-cin")
+                _ = s32.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypad9, characters: "9"))
+                _ = s32.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypad4, characters: "4"))
+                let npShift = tapBareShift(s32)
+                expect(npShift.handled && npShift.committedText == "94" && s32.isAlphanumericMode(),
+                       "S13m(3): Stroke5 Numpad 9,4 + bare Shift -> '94' & English (got '\(npShift.committedText)')")
+                returnToChinese(s32)
+
+                _ = s32.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypad9, characters: "9"))
+                _ = s32.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkKeypad4, characters: "4"))
+                let npShiftRet = s32.handleMacKey(shiftRetInput)
+                expect(npShiftRet.handled && npShiftRet.committedText == "94" && !s32.isAlphanumericMode(),
+                       "S13m(3): Stroke5 Numpad 9,4 + Shift+Return -> '94' & stays in Chinese (got '\(npShiftRet.committedText)')")
+
+                // (4) SmartMandarin & TraditionalMandarin: 'git', 'su3cl3', pinned '你'+'git', Tone-1 Space, Backspace + '4'
+                expect(rt32.setPrimaryInputMethod("SmartMandarin"), "S13m(4): switch to SmartMandarin")
+                _ = typeAsciiOV(s32, "git")
+                let smGit = tapBareShift(s32)
+                expect(smGit.handled && smGit.committedText == "git" && s32.isAlphanumericMode(),
+                       "S13m(4): SmartMandarin 'git' + bare Shift -> 'git' (got '\(smGit.committedText)')")
+                returnToChinese(s32)
+
+                _ = typeAsciiOV(s32, "su3cl3")
+                let smSu3Cl3 = tapBareShift(s32)
+                expect(smSu3Cl3.handled && smSu3Cl3.committedText == "su3cl3" && s32.isAlphanumericMode(),
+                       "S13m(4): SmartMandarin 'su3cl3' + bare Shift -> 'su3cl3' (got '\(smSu3Cl3.committedText)')")
+                returnToChinese(s32)
+
+                _ = typeAsciiOV(s32, "su3")
+                let smCand = s32.handleOVKey(keyCode: UInt32(KK_KEY_DOWN), modifiers: 0)
+                if let niIdx = smCand.candidates.firstIndex(of: "你") {
+                    _ = s32.selectCandidate(pageLocalIndex: niIdx)
+                } else {
+                    _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                }
+                _ = typeAsciiOV(s32, "git")
+                let smPinned = tapBareShift(s32)
+                expect(smPinned.handled && smPinned.committedText == "你git" && s32.isAlphanumericMode(),
+                       "S13m(4): SmartMandarin pinned '你' + 'git' + bare Shift -> '你git' (got '\(smPinned.committedText)')")
+                returnToChinese(s32)
+
+                // SmartMandarin Standard Tone-1 Space: 'ji ' + 'there' -> 'ji there'
+                _ = typeAsciiOV(s32, "ji")
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                _ = typeAsciiOV(s32, "there")
+                let smTone1 = tapBareShift(s32)
+                expect(smTone1.handled && smTone1.committedText == "ji there" && s32.isAlphanumericMode(),
+                       "S13m(4): SmartMandarin Standard Tone-1 Space 'ji there' + bare Shift -> 'ji there' (got '\(smTone1.committedText)')")
+                returnToChinese(s32)
+
+                // SmartMandarin HanyuPinyin Tone-1 Space: 'he ' + 'there' -> 'he there'
+                let smPlist32 = KeyKeyPlistStore.pathForModule(userDir: v32Dir, moduleSuffix: "SmartMandarin")
+                let smDoc32 = KeyKeyPlistDocument()
+                smDoc32.setString("KeyboardLayout", "HanyuPinyin")
+                try? KeyKeyPlistStore.saveAtomic(path: smPlist32, doc: smDoc32)
+                rt32.checkConfigStampsNow(signaled: true)
+                _ = typeAsciiOV(s32, "he")
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                _ = typeAsciiOV(s32, "there")
+                let smPinyinTone1 = tapBareShift(s32)
+                expect(smPinyinTone1.handled && smPinyinTone1.committedText == "he there" && s32.isAlphanumericMode(),
+                       "S13m(4): SmartMandarin HanyuPinyin Tone-1 Space 'he there' + bare Shift -> 'he there' (got '\(smPinyinTone1.committedText)')")
+                try? fm.removeItem(atPath: smPlist32)
+                rt32.checkConfigStampsNow(signaled: true)
+                returnToChinese(s32)
+
+                // TraditionalMandarin Tone-1 Space open popup 'ji ' -> 'ji ', Backspace dismissal + '4' -> 'ji4'
+                expect(rt32.setPrimaryInputMethod("TraditionalMandarin"), "S13m(4): switch to TraditionalMandarin")
+                _ = typeAsciiOV(s32, "ji")
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                let tradPopupOpen = s32.isCandidateVisible
+                let tradSpaceShift = tapBareShift(s32)
+                expect(tradPopupOpen && tradSpaceShift.handled && tradSpaceShift.committedText == "ji " && s32.isAlphanumericMode(),
+                       "S13m(4): TraditionalMandarin Tone-1 Space open popup + bare Shift -> 'ji ' (got '\(tradSpaceShift.committedText)')")
+                returnToChinese(s32)
+
+                _ = typeAsciiOV(s32, "ji")
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                _ = s32.handleOVKey(keyCode: UInt32(KK_KEY_BACKSPACE), modifiers: 0)
+                let tradClosedPopup = !s32.isCandidateVisible && s32.isComposing
+                _ = s32.handleOVKey(keyCode: UInt32(UInt8(ascii: "4")), modifiers: 0)
+                let tradBs4Shift = tapBareShift(s32)
+                expect(tradClosedPopup && tradBs4Shift.handled && tradBs4Shift.committedText == "ji4" && s32.isAlphanumericMode(),
+                       "S13m(4): TraditionalMandarin Backspace dismissal + '4' + bare Shift -> 'ji4' with zero phantom space (got '\(tradBs4Shift.committedText)')")
+                returnToChinese(s32)
+
+                // (5) Caller isolation when CommitRawAsciiOnShiftToggle = true
+                expect(rt32.setPrimaryInputMethod("SmartCantonese"), "S13m(5): switch to SmartCantonese for caller isolation")
+                _ = typeAsciiOV(s32, "ngo")
+                let directIso = s32.commitDirectText("，")
+                expect(directIso.committedText == "我，",
+                       "S13m(5): commitDirectText keeps Chinese residue '我，' (got '\(directIso.committedText)')")
+
+                _ = typeAsciiOV(s32, "ngo")
+                let ctrlBackslashIso = s32.cycleInputMethodWithToast()
+                expect(ctrlBackslashIso.committedText == "我",
+                       "S13m(5): Ctrl+\\ cycleInputMethodWithToast keeps Chinese residue '我' (got '\(ctrlBackslashIso.committedText)')")
+
+                expect(rt32.setPrimaryInputMethod("SmartCantonese"), "S13m(5): restore SmartCantonese")
+                _ = typeAsciiOV(s32, "ngo")
+                let menuAlphaIso = s32.toggleAlphanumericModeWithToast(fromShiftTap: false)
+                expect(menuAlphaIso.committedText == "我" && s32.isAlphanumericMode(),
+                       "S13m(5): Menu-bar/non-Shift toggleAlphanumericModeWithToast(false) keeps Chinese residue '我' (got '\(menuAlphaIso.committedText)')")
+                s32.setAlphanumericMode(false)
+
+                expect(rt32.setPrimaryInputMethod("Generic-cj-cin"), "S13m(5): switch to Generic-cj-cin for CapsLock HNG-6 check")
+                _ = typeAsciiOV(s32, "gi")
+                writeV32Plist(primary: "Generic-cj-cin", ignoreShift: false, commitRaw: true, capsAlpha: true)
+                rt32.checkConfigStampsNow(signaled: true)
+                let capsIso = s32.handleMacKey(
+                    MacKeyInput(keyCode: MacKeyTranslator.vkCapsLock, modifierFlags: [.capsLock], isFlagsChanged: true)
+                )
+                expect(capsIso.committedText.isEmpty && !s32.isComposing,
+                       "S13m(5): Caps Lock mid-Generic still discards radicals cleanly (HNG-6, got '\(capsIso.committedText)')")
+
+                s32.clearComposition()
+                s32.deactivate()
+            }
+
             // Restore test config
             gDocS13.setArray("ActivatedAroundFilters", [])
             try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
@@ -3710,6 +4065,58 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                        && helperEn.contains("Reverse Lookup") && helperEn.contains("OneKey")
                        && labelZhHK.contains("Shift") && labelEn.contains("Shift + Letter"),
                        "S14: v1.0.28 trilingual Reverse Lookup/OneKey helper note and Shift+Letter uppercase labels are populated")
+            }
+
+            // v1.0.32 (Issue #34): 3-way mutual coordination for Shift toggle, CommitRawAsciiOnShiftToggle,
+            // and Caps Lock toggle in PreferencesStore + GeneralTabView.
+            do {
+                let v32PrefsDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1032Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v32PrefsDir, withIntermediateDirectories: true)
+                let st32 = PreferencesStore(userDir: v32PrefsDir, dataDir: dataDir)
+                offscreenWin.contentView = NSHostingView(rootView: PreferencesRootView(store: st32, onClose: {}))
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+                let defaultsOK = st32.ignoreShiftToggle && !st32.shiftToggleEnabled
+                    && !st32.commitRawAsciiOnShiftToggle && !st32.capsLockAlphanumeric
+
+                // Checking CommitRawAsciiOnShiftToggle auto-enables Shift toggle and clears Caps Lock
+                st32.setCapsLockAlphanumeric(true)
+                st32.setCommitRawAsciiOnShiftToggle(true)
+                let afterCheckRaw = !st32.ignoreShiftToggle && st32.shiftToggleEnabled
+                    && st32.commitRawAsciiOnShiftToggle && !st32.capsLockAlphanumeric
+
+                // Save & reload confirms persistence when Shift toggle + raw ASCII are both ON
+                let savedOn = st32.saveAll()
+                let reloadedOn = PreferencesStore(userDir: v32PrefsDir, dataDir: dataDir)
+                let diskOn = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v32PrefsDir))
+                let persistedOnOK = savedOn
+                    && !reloadedOn.ignoreShiftToggle
+                    && reloadedOn.commitRawAsciiOnShiftToggle
+                    && !diskOn.getBool("IgnoreShiftAsAlphanumericModeToggleKey", defaultValue: true)
+                    && diskOn.getBool("CommitRawAsciiOnShiftToggle", defaultValue: false)
+
+                // Unchecking Shift toggle auto-unchecks CommitRawAsciiOnShiftToggle
+                st32.setShiftToggleEnabled(false)
+                let afterUncheckShift = st32.ignoreShiftToggle && !st32.commitRawAsciiOnShiftToggle
+
+                // Re-enabling CommitRawAsciiOnShiftToggle then enabling Caps Lock auto-disables both Shift options
+                st32.setCommitRawAsciiOnShiftToggle(true)
+                st32.setCapsLockAlphanumeric(true)
+                let afterCheckCaps = st32.capsLockAlphanumeric && st32.ignoreShiftToggle && !st32.commitRawAsciiOnShiftToggle
+                let savedCaps = st32.saveAll()
+                let diskCaps = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v32PrefsDir))
+                let persistedCapsOK = savedCaps
+                    && diskCaps.getBool("EnablesCapsLockAsAlphanumericModeToggle", defaultValue: false)
+                    && diskCaps.getBool("IgnoreShiftAsAlphanumericModeToggleKey", defaultValue: false)
+                    && !diskCaps.getBool("CommitRawAsciiOnShiftToggle", defaultValue: true)
+
+                expect(defaultsOK && afterCheckRaw && persistedOnOK && afterUncheckShift && afterCheckCaps && persistedCapsOK,
+                       "S14: v1.0.32 (#34) General tab 3-way coordination (Shift <-> CommitRawAsciiOnShiftToggle <-> CapsLock) works cleanly and persists CommitRawAsciiOnShiftToggle as shiftToggleEnabled && rawAsciiEnabled")
+                expect(prefsCoreSrc.contains("組字時按 Shift 送出已輸入英文字母")
+                       && prefsCoreSrc.contains("组字时按 Shift 送出已输入英文字母")
+                       && prefsCoreSrc.contains("Shift while composing outputs typed English"),
+                       "S14: v1.0.32 GeneralTabView includes exact trilingual labels for CommitRawAsciiOnShiftToggle")
             }
 
             offscreenWin.contentView = nil

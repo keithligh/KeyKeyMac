@@ -185,9 +185,42 @@ struct GeneralTabView: View {
 
                 GroupBox(store.t("全域快速鍵（首次安裝預設不干擾 IDE 與系統快速鍵）", "全局快捷键（首次安装默认不干扰 IDE 与系统快捷键）", "Global Shortcuts (Non-Intrusive Safe Defaults)")) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle(store.t("停用單按 Shift 切換中英文（推薦，避免干擾 PyCharm Double-Shift）", "停用单按 Shift 切换中英文（推荐，避免干扰 PyCharm Double-Shift）", "Disable bare Shift tap toggle (Recommended for IDE Double-Shift)"), isOn: store.deferredBinding(\.ignoreShiftToggle))
+                        Toggle(
+                            store.t(
+                                "使用 Shift 鍵切換中／英文（預設停用，避免干擾 PyCharm Double-Shift）",
+                                "使用 Shift 键切换中／英文（默认停用，避免干扰 PyCharm Double-Shift）",
+                                "Shift toggles Chinese / English (Off by default for IDE Double-Shift)"
+                            ),
+                            isOn: Binding(
+                                get: { store.shiftToggleEnabled },
+                                set: { enabled in store.deferViewAction { $0.setShiftToggleEnabled(enabled) } }
+                            )
+                        )
 
-                        Toggle(store.t("使用 Caps Lock 切換中英文（亮燈為英文模式）", "使用 Caps Lock 切换中英文（亮灯为英文模式）", "Use Caps Lock to toggle Chinese/English mode"), isOn: store.deferredBinding(\.capsLockAlphanumeric))
+                        Toggle(
+                            store.t(
+                                "組字時按 Shift 送出已輸入英文字母",
+                                "组字时按 Shift 送出已输入英文字母",
+                                "Shift while composing outputs typed English"
+                            ),
+                            isOn: Binding(
+                                get: { store.commitRawAsciiOnShiftToggle },
+                                set: { enabled in store.deferViewAction { $0.setCommitRawAsciiOnShiftToggle(enabled) } }
+                            )
+                        )
+                        .padding(.leading, 20)
+
+                        Toggle(
+                            store.t(
+                                "使用 Caps Lock 切換中／英文（亮燈為英文模式）",
+                                "使用 Caps Lock 切换中／英文（亮灯为英文模式）",
+                                "Caps Lock toggles Chinese / English (LED on = English)"
+                            ),
+                            isOn: Binding(
+                                get: { store.capsLockAlphanumeric },
+                                set: { enabled in store.deferViewAction { $0.setCapsLockAlphanumeric(enabled) } }
+                            )
+                        )
 
                         Toggle(store.t("使用 Ctrl+\\ 循環切換輸入法", "使用 Ctrl+\\ 循环切换输入法", "Cycle Input Methods with Ctrl+\\"), isOn: store.deferredBinding(\.toggleImCtrlBackslash))
 

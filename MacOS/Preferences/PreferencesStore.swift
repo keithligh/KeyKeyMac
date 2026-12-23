@@ -41,7 +41,9 @@ public final class PreferencesStore: ObservableObject {
     @Published public var primaryInputMethod: String = "SmartCantonese"
     @Published public var initialInputMode: String = "Chinese"
     @Published public var ignoreShiftToggle: Bool = true
+    @Published public var commitRawAsciiOnShiftToggle: Bool = false
     @Published public var capsLockAlphanumeric: Bool = false
+    private var syncingShiftToggle: Bool = false
     @Published public var toggleImCtrlBackslash: Bool = true
     @Published public var simplifiedOutput: Bool = false
     @Published public var associatedPhrase: Bool = false
@@ -362,6 +364,11 @@ public final class PreferencesStore: ObservableObject {
         initialInputMode = generalDoc.getString("InitialInputMode", defaultValue: "Chinese")
         ignoreShiftToggle = generalDoc.getBool("IgnoreShiftAsAlphanumericModeToggleKey", defaultValue: true)
         capsLockAlphanumeric = generalDoc.getBool("EnablesCapsLockAsAlphanumericModeToggle", defaultValue: false)
+        if capsLockAlphanumeric && !ignoreShiftToggle {
+            ignoreShiftToggle = true
+        }
+        commitRawAsciiOnShiftToggle = !ignoreShiftToggle
+            && generalDoc.getBool("CommitRawAsciiOnShiftToggle", defaultValue: false)
         toggleImCtrlBackslash = generalDoc.getBool("ToggleInputMethodWithControlBackslash", defaultValue: true)
 
         let outFilters = generalDoc.getArray("ActivatedOutputFilters")
@@ -608,6 +615,56 @@ public final class PreferencesStore: ObservableObject {
         markDirty()
     }
 
+    public var shiftToggleEnabled: Bool {
+        return !ignoreShiftToggle && !capsLockAlphanumeric
+    }
+
+    public func setShiftToggleEnabled(_ enabled: Bool) {
+        if syncingShiftToggle { return }
+        syncingShiftToggle = true
+        defer { syncingShiftToggle = false }
+        ignoreShiftToggle = !enabled
+        if enabled && capsLockAlphanumeric {
+            capsLockAlphanumeric = false
+        }
+        if !enabled && commitRawAsciiOnShiftToggle {
+            commitRawAsciiOnShiftToggle = false
+        }
+        markDirty()
+    }
+
+    public func setCommitRawAsciiOnShiftToggle(_ enabled: Bool) {
+        if syncingShiftToggle { return }
+        syncingShiftToggle = true
+        defer { syncingShiftToggle = false }
+        commitRawAsciiOnShiftToggle = enabled
+        if enabled {
+            if capsLockAlphanumeric {
+                capsLockAlphanumeric = false
+            }
+            if ignoreShiftToggle {
+                ignoreShiftToggle = false
+            }
+        }
+        markDirty()
+    }
+
+    public func setCapsLockAlphanumeric(_ enabled: Bool) {
+        if syncingShiftToggle { return }
+        syncingShiftToggle = true
+        defer { syncingShiftToggle = false }
+        capsLockAlphanumeric = enabled
+        if enabled {
+            if !ignoreShiftToggle {
+                ignoreShiftToggle = true
+            }
+            if commitRawAsciiOnShiftToggle {
+                commitRawAsciiOnShiftToggle = false
+            }
+        }
+        markDirty()
+    }
+
     @discardableResult
     public func saveAll() -> Bool {
         flushPendingViewActions()
@@ -627,7 +684,9 @@ public final class PreferencesStore: ObservableObject {
         generalDoc.setString("UiLanguage", uiLang)
         generalDoc.setString("PrimaryInputMethod", primaryInputMethod)
         generalDoc.setString("InitialInputMode", initialInputMode)
-        generalDoc.setBool("IgnoreShiftAsAlphanumericModeToggleKey", ignoreShiftToggle)
+        let effectiveShiftEnabled = !ignoreShiftToggle && !capsLockAlphanumeric
+        generalDoc.setBool("IgnoreShiftAsAlphanumericModeToggleKey", !effectiveShiftEnabled)
+        generalDoc.setBool("CommitRawAsciiOnShiftToggle", effectiveShiftEnabled && commitRawAsciiOnShiftToggle)
         generalDoc.setBool("EnablesCapsLockAsAlphanumericModeToggle", capsLockAlphanumeric)
         generalDoc.setBool("ToggleInputMethodWithControlBackslash", toggleImCtrlBackslash)
         generalDoc.setString("OneKeyTriggerKey", oneKeyTriggerKey)

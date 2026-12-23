@@ -426,6 +426,7 @@ public final class KeyKeySession {
     private var alphanumericMode: Bool = false
     private var fullWidthMode: Bool = false
     private var shiftTapPending: Bool = false
+    private var shiftTapAccepted: Bool = false
     private var shiftDownTimestamp: TimeInterval = 0
     private var lastKnownCapsLockOn: Bool = false
 
@@ -473,12 +474,14 @@ public final class KeyKeySession {
             kk_session_clear(s)
         }
         shiftTapPending = false
+        shiftTapAccepted = false
     }
 
     public func cancelPendingShiftTap() {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         shiftTapPending = false
+        shiftTapAccepted = false
     }
 
     public func isAlphanumericMode(capsLockOn: Bool? = nil) -> Bool {
@@ -497,6 +500,7 @@ public final class KeyKeySession {
             return
         }
         shiftTapPending = false
+        shiftTapAccepted = false
         if value, let s = rawSession {
             if kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0 {
                 kk_session_clear(s)
@@ -568,22 +572,41 @@ public final class KeyKeySession {
         return dismissAssociatedIfAnyLocked()
     }
 
-    public func toggleAlphanumericModeWithToast() -> KeyKeyStepSnapshot {
+    public func toggleAlphanumericModeWithToast(fromShiftTap: Bool = false) -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
-        if runtime.appearanceSettings.capsLockAlphanumeric {
+        let cfg = runtime.appearanceSettings
+        if cfg.capsLockAlphanumeric {
             return res
         }
         shiftTapPending = false
-        if isComposing || isCandidateVisible {
-            let residue = flushResidueTextAndClear()
-            if !residue.isEmpty { res.committedText = residue }
+        shiftTapAccepted = false
+        if let s = rawSession, let rt = runtime.rawRuntime,
+           (kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0) {
+            let useRawOnShift = fromShiftTap
+                && !alphanumericMode
+                && !cfg.ignoreShiftToggle
+                && !cfg.capsLockAlphanumeric
+                && cfg.commitRawAsciiOnShiftToggle
+            if useRawOnShift {
+                let raw = kkConsumeBytesToString(kk_session_shift_toggle_raw_text(s, rt))
+                if !raw.isEmpty {
+                    res.committedText = fullWidthMode
+                        ? MacKeyTranslator.convertAsciiToFullWidth(raw)
+                        : raw
+                }
+            } else if kk_session_is_composing(s) != 0 {
+                let residue = kkConsumeBytesToString(kk_session_residue_text(s, rt))
+                if !residue.isEmpty {
+                    res.committedText = residue
+                }
+            }
+            kk_session_clear(s)
         }
         alphanumericMode.toggle()
         res.handled = true
         res.stateChanged = true
-        let cfg = runtime.appearanceSettings
         if cfg.showNotifyWindow {
             let lang = cfg.uiLanguage
             if alphanumericMode {
@@ -603,6 +626,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         shiftTapPending = false
+        shiftTapAccepted = false
         _ = dismissAssociatedIfAnyLocked()
         var res = populateSnapshotLocked(handled: true)
         fullWidthMode.toggle()
@@ -622,6 +646,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         shiftTapPending = false
+        shiftTapAccepted = false
         _ = dismissAssociatedIfAnyLocked()
         var res = populateSnapshotLocked(handled: true)
         let enabled = runtime.toggleSimplifiedChinese()
@@ -642,6 +667,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
         shiftTapPending = false
+        shiftTapAccepted = false
         if isComposing || isCandidateVisible {
             let residue = flushResidueTextAndClear()
             if !residue.isEmpty { res.committedText = residue }
@@ -661,6 +687,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
         shiftTapPending = false
+        shiftTapAccepted = false
         if isComposing || isCandidateVisible {
             let residue = flushResidueTextAndClear()
             if !residue.isEmpty { res.committedText = residue }
@@ -723,35 +750,42 @@ public final class KeyKeySession {
             if MacKeyTranslator.isShiftKeyCode(input.keyCode) {
                 if cfg.ignoreShiftToggle || cfg.capsLockAlphanumeric {
                     shiftTapPending = false
+                    shiftTapAccepted = false
                     return res
                 }
                 if shiftDown {
                     if !ctrlDown && !optDown && !cmdDown {
                         if !shiftTapPending {
                             shiftTapPending = true
+                            shiftTapAccepted = false
                             shiftDownTimestamp = now
                         }
                     } else {
                         shiftTapPending = false
+                        shiftTapAccepted = false
                     }
                     return res
                 } else {
-                    if shiftTapPending && !ctrlDown && !optDown && !cmdDown &&
-                        (now - shiftDownTimestamp) < Self.shiftTapTimeoutSeconds {
+                    let withinTimeout = shiftTapAccepted || ((now - shiftDownTimestamp) < Self.shiftTapTimeoutSeconds)
+                    if shiftTapPending && !ctrlDown && !optDown && !cmdDown && withinTimeout {
                         if testOnly {
+                            shiftTapAccepted = true
                             res.handled = true
                             return res
                         }
                         shiftTapPending = false
-                        return toggleAlphanumericModeWithToast()
+                        shiftTapAccepted = false
+                        return toggleAlphanumericModeWithToast(fromShiftTap: true)
                     }
                     shiftTapPending = false
+                    shiftTapAccepted = false
                     return res
                 }
             }
 
             if input.keyCode == MacKeyTranslator.vkCapsLock {
                 shiftTapPending = false
+                shiftTapAccepted = false
                 if cfg.capsLockAlphanumeric && !testOnly {
                     if isComposing || isCandidateVisible {
                         let residue = flushResidueTextAndClear()
@@ -763,11 +797,13 @@ public final class KeyKeySession {
             }
 
             shiftTapPending = false
+            shiftTapAccepted = false
             return res
         }
 
         if input.isKeyUp { return res }
         shiftTapPending = false
+        shiftTapAccepted = false
 
         // Always pass through macOS Command shortcuts (⌘C, ⌘V, ⌘Space, etc.)
         if cmdDown { return dismissAssociatedIfAnyLocked() ?? res }
