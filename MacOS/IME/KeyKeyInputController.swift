@@ -154,8 +154,11 @@ public final class KeyKeyInputController: IMKInputController {
         guard let s = session else { return }
         s.runtime.checkConfigStampsNow(signaled: true)
         if let app = appDelegate, s.isComposing || s.isCandidateVisible {
+            isApplyingSnapshot = true
+            defer { isApplyingSnapshot = false }
             let snap = s.snapshotState()
             let appearance = s.runtime.appearanceSettings
+            synchronizeMarkedTextForDisplayMode(snap, appearance: appearance, client: currentClient)
             var anchorRect = resolveCaretRect(client: currentClient)
             if appearance.useFloatingInputBuffer && !snap.composingText.isEmpty {
                 anchorRect = app.floatingInputBuffer.update(snapshot: snap, appearance: appearance, caretRect: anchorRect)
@@ -251,22 +254,7 @@ public final class KeyKeyInputController: IMKInputController {
             insertCommittedText(snap.committedText, client: sender)
         }
 
-        if !snap.composingText.isEmpty {
-            if appearance.useFloatingInputBuffer {
-                if wasComposing {
-                    clearMarkedText(client: sender)
-                    wasComposing = false
-                }
-            } else {
-                setInlineMarkedText(snap, client: sender)
-                wasComposing = true
-            }
-        } else if wasComposing {
-            if snap.committedText.isEmpty {
-                clearMarkedText(client: sender)
-            }
-            wasComposing = false
-        }
+        synchronizeMarkedTextForDisplayMode(snap, appearance: appearance, client: sender)
 
         var anchorRect = resolveCaretRect(client: sender)
         if appearance.useFloatingInputBuffer && !snap.composingText.isEmpty {
@@ -292,6 +280,29 @@ public final class KeyKeyInputController: IMKInputController {
             NSSound.beep()
         }
         refreshFloatingBar()
+    }
+
+    private func synchronizeMarkedTextForDisplayMode(
+        _ snap: KeyKeyStepSnapshot,
+        appearance: KeyKeyAppearanceSettings,
+        client sender: Any?
+    ) {
+        if !snap.composingText.isEmpty {
+            if appearance.useFloatingInputBuffer {
+                if wasComposing {
+                    clearMarkedText(client: sender)
+                    wasComposing = false
+                }
+            } else {
+                setInlineMarkedText(snap, client: sender)
+                wasComposing = true
+            }
+        } else if wasComposing {
+            if snap.committedText.isEmpty {
+                clearMarkedText(client: sender)
+            }
+            wasComposing = false
+        }
     }
 
     private func insertCommittedText(_ text: String, client sender: Any?) {

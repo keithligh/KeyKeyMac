@@ -1786,7 +1786,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1039", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1039 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1040", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1040 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2965,8 +2965,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             }
 
             // 13l. v1.0.31 (e) / KeyKeyWin#29: CandidateListFontSize persists as a valid integer,
-            //      KeyKeyPlistStore.load guards <integer>/<real> vs <true/>, and live handleConfigReloadNotification
-            //      resizes an already-open CandidatePanel immediately without restarting the IME.
+            //      KeyKeyPlistStore.load guards <integer>/<real> vs <true/> without trapping or mutating
+            //      fractional custom keys, and live handleConfigReloadNotification resizes an open
+            //      CandidatePanel and synchronizes inline marked text across display-mode toggles.
             do {
                 let numPlistPath = URL(fileURLWithPath: tempUser).appendingPathComponent("NumTagGuard.plist").path
                 let rawNumXml = """
@@ -2978,6 +2979,12 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     <integer>28</integer>
                     <key>FloatFontSize</key>
                     <real>30.0</real>
+                    <key>RoundedRealFont</key>
+                    <real>29.6</real>
+                    <key>HugeRealFont</key>
+                    <real>1e20</real>
+                    <key>CustomFractionalSetting</key>
+                    <real>1.25</real>
                     <key>IntOne</key>
                     <integer>1</integer>
                     <key>BoolTrue</key>
@@ -2987,16 +2994,52 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 """
                 try? rawNumXml.write(toFile: numPlistPath, atomically: true, encoding: .utf8)
                 let loadedNum = KeyKeyPlistStore.load(path: numPlistPath)
+                loadedNum.setString("NanReal", "nan")
+                loadedNum.setString("InfReal", "inf")
+                let savedNumRoundTrip = (try? KeyKeyPlistStore.saveAtomic(path: numPlistPath, doc: loadedNum)) != nil
+                let reloadedNum = KeyKeyPlistStore.load(path: numPlistPath)
                 expect(loadedNum.getString("CandidateListFontSize") == "28"
-                       && loadedNum.getString("FloatFontSize") == "30"
+                       && loadedNum.getInt("FloatFontSize", defaultValue: 14) == 30
+                       && loadedNum.getInt("RoundedRealFont", defaultValue: 14) == 30
+                       && loadedNum.getInt("HugeRealFont", defaultValue: 14) == 14
+                       && loadedNum.getInt("NanReal", defaultValue: 14) == 14
+                       && loadedNum.getInt("InfReal", defaultValue: 14) == 14
+                       && loadedNum.getString("CustomFractionalSetting") == "1.25"
+                       && savedNumRoundTrip
+                       && reloadedNum.getString("CustomFractionalSetting") == "1.25"
                        && loadedNum.getString("IntOne") == "1"
                        && loadedNum.getString("BoolTrue") == "true",
-                       "S13l: KeyKeyPlistStore.load parses <integer>28, <real>30.0, <integer>1 (not 'true'), and <true/> cleanly")
+                       "S13l: KeyKeyPlistStore.load avoids trapping on <real>1e20/nan/inf, preserves custom <real>1.25 across saveAtomic, rounds <real>29.6/30.0 only in getInt, and keeps <integer>1 distinct from <true/>")
 
-                // Live reload on open CandidatePanel inside KeyKeyInputController (14pt -> 32pt without restart)
+                // PreferencesStore resilience when CandidateListFontSize is an out-of-range <real>1e20</real>
+                let hugeRealUserDir = URL(fileURLWithPath: tempUser).appendingPathComponent("HugeRealPrefs", isDirectory: true).path
+                try? fm.createDirectory(atPath: hugeRealUserDir, withIntermediateDirectories: true)
+                let hugeRealPlist = KeyKeyPlistStore.pathForModule(userDir: hugeRealUserDir)
+                let hugeRealXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>CandidateListFontSize</key>
+                    <real>1e20</real>
+                    <key>CustomFraction</key>
+                    <real>1.25</real>
+                </dict>
+                </plist>
+                """
+                try? hugeRealXml.write(toFile: hugeRealPlist, atomically: true, encoding: .utf8)
+                let hugeRealFont = MainActor.assumeIsolated { () -> Int in
+                    let st = PreferencesStore(userDir: hugeRealUserDir, dataDir: dataDir)
+                    return st.candidateFontSize
+                }
+                expect(hugeRealFont == 14,
+                       "S13l: PreferencesStore opens cleanly on <real>1e20</real> CandidateListFontSize without trapping and falls back to 14 (got \(hugeRealFont))")
+
+                // Live reload on open CandidatePanel inside KeyKeyInputController (14pt -> 32pt + display-mode sync without restart)
                 gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
                 gDocS13.setString("OneDimensionalCandidatePanelStyle", "vertical")
                 gDocS13.setString("CandidateListFontSize", "14")
+                gDocS13.setBool("ShouldUseFloatingInputBuffer", false)
                 gDocS13.setArray("ActivatedAroundFilters", [])
                 try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
                 runtime.checkConfigStampsNow(signaled: true)
@@ -3011,6 +3054,9 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
                     let openAt14 = testApp.candidatePanel.isVisible
                         && testApp.candidatePanel.currentCandidateFontPointSize == 14
+                        && !client.markedText.isEmpty
+                        && !testApp.floatingInputBuffer.isVisible
+                        && client.committed.isEmpty
                     let h14 = testApp.candidatePanel.currentFrame.height
 
                     // Persist 32pt via PreferencesStore to the live runtime userDir and signal reload
@@ -3029,8 +3075,33 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                         && runtime.appearanceSettings.candidateFontSize == 32
                         && testApp.candidatePanel.currentCandidateFontPointSize == 32
                         && testApp.candidatePanel.currentFrame.height > h14
+                        && !client.markedText.isEmpty
+                        && client.committed.isEmpty
                     expect(openAt14 && savedLive && validIntOnDisk && openAt32,
                            "S13l: v1.0.31 (#29) CandidateListFontSize saves valid integer 32 and live handleConfigReloadNotification resizes open CandidatePanel immediately (14pt h=\(h14) -> 32pt h=\(testApp.candidatePanel.currentFrame.height))")
+
+                    // Mid-composition display-mode toggle: inline -> floating buffer clears client marked text;
+                    // floating buffer -> inline restores client marked text without replaying commits.
+                    let modeDocOn = KeyKeyPlistStore.load(path: genPlistS13)
+                    modeDocOn.setBool("ShouldUseFloatingInputBuffer", true)
+                    try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: modeDocOn)
+                    ctrl.handleConfigReloadNotification()
+                    let switchedToFloatingOK = client.markedText.isEmpty
+                        && testApp.floatingInputBuffer.isVisible
+                        && testApp.candidatePanel.isVisible
+                        && client.committed.isEmpty
+
+                    let modeDocOff = KeyKeyPlistStore.load(path: genPlistS13)
+                    modeDocOff.setBool("ShouldUseFloatingInputBuffer", false)
+                    try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: modeDocOff)
+                    ctrl.handleConfigReloadNotification()
+                    let restoredToInlineOK = !client.markedText.isEmpty
+                        && !testApp.floatingInputBuffer.isVisible
+                        && testApp.candidatePanel.isVisible
+                        && client.committed.isEmpty
+
+                    expect(switchedToFloatingOK && restoredToInlineOK,
+                           "S13l: Live handleConfigReloadNotification synchronizes inline markedText when toggling ShouldUseFloatingInputBuffer mid-composition (toFloating=\(switchedToFloatingOK), backToInline=\(restoredToInlineOK))")
 
                     _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkEscape, characters: "\u{1B}"), client: client)
                     ctrl.deactivateServer(client)
@@ -3041,6 +3112,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
                 // Restore 14pt default for subsequent tests
                 gDocS13.setString("CandidateListFontSize", "14")
+                gDocS13.setBool("ShouldUseFloatingInputBuffer", false)
                 gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
                 try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
                 runtime.checkConfigStampsNow(signaled: true)

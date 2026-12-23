@@ -19,8 +19,19 @@ public final class KeyKeyPlistDocument {
     }
 
     public func getInt(_ key: String, defaultValue: Int) -> Int {
-        guard let val = strings[key], let parsed = Int(val) else { return defaultValue }
-        return parsed
+        guard let raw = strings[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return defaultValue
+        }
+        if let parsed = Int(raw) {
+            return parsed
+        }
+        if let dbl = Double(raw), dbl.isFinite {
+            let rounded = dbl.rounded()
+            if let exact = Int(exactly: rounded) {
+                return exact
+            }
+        }
+        return defaultValue
     }
 
     public func setString(_ key: String, _ value: String) {
@@ -219,11 +230,7 @@ public enum KeyKeyPlistStore {
             } else if CFGetTypeID(v as CFTypeRef) == CFBooleanGetTypeID(), let b = v as? Bool {
                 doc.setBool(k, b)
             } else if let n = v as? NSNumber {
-                if CFNumberIsFloatType(n) {
-                    doc.setString(k, "\(Int(n.doubleValue.rounded()))")
-                } else {
-                    doc.setString(k, n.stringValue)
-                }
+                doc.setString(k, n.stringValue)
             } else if let arr = v as? [String] {
                 doc.setArray(k, arr)
             } else if let arrAny = v as? [Any] {
