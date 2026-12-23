@@ -25,7 +25,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.30" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.31" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon 與 Intel" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、速、倉、筆、注、.cin" height="24" /></a>
@@ -71,7 +71,7 @@
 
 ## 熟悉手感，粵語優先的全套繁體中文體驗
 
-- **貼近香港日常口語的智慧粵語、鬆馳粵拼與新耶魯：** 支援連續多字詞整句輸入，內建**新耶魯（NewYale，跨習慣融合預設）**、**耶魯粵語（Yale）**、**劉錫祥（Sidney Lau）**、**教院拼音（EduHK）**及**香港粵拼（LSHK Jyutping，永遠排於最後）**，並原封隨附作者 Keith Li 個人持續修訂的**鬆馳粵拼（RelaxHK）** `.cin`（`11,671` 筆）與跨習慣單字碼表**新耶魯（NewYale）**（源自 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)）。
+- **貼近香港日常口語的智慧粵語、鬆馳耶魯與新耶魯：** 支援連續多字詞整句輸入，內建**新耶魯（NewYale，跨習慣融合預設）**、**耶魯粵語（Yale）**、**劉錫祥（Sidney Lau）**、**教院拼音（EduHK）**及**香港粵拼（LSHK Jyutping，永遠排於最後）**，並原封隨附作者 Keith Li 個人持續修訂的**鬆馳耶魯（RelaxHK）** `.cin`（`11,671` 筆）與跨習慣單字碼表**新耶魯（NewYale）**（源自 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)）。
 - **齊備所有香港與經典 KeyKey 輸入法：** 隨時切換**速成五代（香港）**、**倉頡五代（香港）**、經典 **速成三代**、**倉頡三代**、**五筆畫**（同時支援 `hspnz`、`wsadz` 及 Apple/HK `jkluio`，另附可選 G6 數字小鍵盤單手模式）、**好打注音**與**傳統注音**，完整保留香港繁體標準字形（`裏`、`着`、`羣`、`啓`、`峯`、`污`、`衞`、`綫`、`邨`、`滙`、`恒`、`麪`、`菓`、`鈎`）及 HKSCS 第二平面字元（如 `𨋢`），零 PUA 豆腐亂碼。
 - **一鍵匯入自訂 `.cin` 碼表：** 於 **偏好設定 → 通用** 匯入 UTF-8、UTF-16 或 Big5/CP950 `.cin` 表格（或直接以 `KeyKeyPreferences.app` 開啟 `.cin`），支援即時組字與動態詞頻排序。
 - **原生通用 macOS（`arm64` + `x86_64`），100% 離線輸入法引擎：** 支援 *跟隨 macOS 系統主題*、*淺色*、*深色* 與 *經典 KeyKey 紫黑主題*，在 Safari、Chrome、備忘錄、VS Code、JetBrains IDE 與終端機同樣流暢，**打字全程零聯網、零遙測追蹤，並與 Windows 版 `KeyKeyWin` 完全相容 `.plist` 設定與個人詞庫**。
@@ -87,18 +87,18 @@
 
 | 安裝檔案 | 說明 |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.30.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/KeyKeyMac-1.0.30.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
-| [`KeyKeyMac-1.0.30-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/KeyKeyMac-1.0.30-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.30.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
-| [所有版本（`v1.0.30`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.30/SHA256SUMS.txt)（SHA-256 校驗值） |
+| **[`KeyKeyMac-1.0.31.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.31/KeyKeyMac-1.0.31.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
+| [`KeyKeyMac-1.0.31-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.31/KeyKeyMac-1.0.31-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.31.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
+| [所有版本（`v1.0.31`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.31/SHA256SUMS.txt)（SHA-256 校驗值） |
 
 ### 3 步完成 macOS 安裝
 
-1. **下載並執行 `KeyKeyMac-1.0.30.pkg`**（或開啟 `KeyKeyMac-1.0.30-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.30.pkg`）。
+1. **下載並執行 `KeyKeyMac-1.0.31.pkg`**（或開啟 `KeyKeyMac-1.0.31-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.31.pkg`）。
    > **macOS Gatekeeper 提示（未經付費 Apple Developer ID 公證之開源版本）：** 若系統顯示「無法驗證開發者」或「Apple 無法檢查是否包含惡意軟體」，只需：
-   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.30.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
+   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.31.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
    > - 於核對 `SHA256SUMS.txt` 後，在終端機移除瀏覽器下載隔離屬性：
    >   ```bash
-   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.30*
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.31*
    >   ```
 2. **依安裝精靈完成安裝：** 會將 `KeyKey.app` 安裝至 `~/Library/Input Methods/KeyKey.app`（並自動清理舊版 `/Library/Input Methods/KeyKey.app`）且自動註冊 **KeyKey** 輸入來源。
 3. **切換至 KeyKey：** 按 **`⌃Space`**（`Control + Space`）或地球儀鍵（`🌐`）。若選單列未即時顯示 **KeyKey**，請前往「**系統設定 → 鍵盤 → 文字輸入 → 輸入來源 → 編輯… → `+` → 繁體中文 → KeyKey**」手動勾選，或登出再登入一次。
@@ -149,7 +149,7 @@
   <tr>
     <td width="50%" align="center">
       <img src="docs/assets/prefs-generic-cin.png" alt="KeyKeyPreferences 通用形碼與自訂 .cin 碼表管理分頁" width="100%" /><br />
-      <sub><strong>通用與自訂 <code>.cin</code> 管理（<code>通用</code>）：</strong>統一管理鬆馳粵拼、新耶魯與內建香港形碼模組，支援一鍵匯入自訂 <code>.cin</code> 表格與動態字頻排序。</sub>
+      <sub><strong>通用與自訂 <code>.cin</code> 管理（<code>通用</code>）：</strong>統一管理鬆馳耶魯、新耶魯與內建香港形碼模組，支援一鍵匯入自訂 <code>.cin</code> 表格與動態字頻排序。</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/prefs-appearance.png" alt="KeyKeyPreferences 外觀主題與即時候選字預覽分頁" width="100%" /><br />
@@ -167,7 +167,7 @@
 | 輸入法 | 徽章 | 特色與核心能力 |
 | :--- | :---: | :--- |
 | **智慧粵語（`SmartCantonese`）** | `粵` | 連續多音節 Viterbi 引擎，支援**新耶魯（預設）**、**耶魯**、**劉錫祥**、**教院**及**香港粵拼（永遠排最後）**；預設新耶魯內建單步口語懶音容錯、每鍵即時 `1–9, 0` 選字、漸進選詞與 10 秒反查提示。 |
-| **鬆馳粵拼（`RelaxHK`）** | `鬆` | 作者 Keith Li 個人粵拼 `.cin` 碼表（`DataTables/Relaxhk.cin`，`11,671` 筆，原封隨附），支援寬鬆懶音拼法與常用字置頂（MRU）。 |
+| **鬆馳耶魯（`RelaxHK`）** | `鬆` | 作者 Keith Li 基於耶魯個人修訂的 `.cin` 碼表（`DataTables/Relaxhk.cin`，`11,671` 筆，原封隨附），支援寬鬆懶音拼法與常用字置頂（MRU）。 |
 | **新耶魯（`NewYale`）** | `耶` | 隨附跨習慣香港粵語單字 `.cin`（`DataTables/NewYale.cin`，源自 [`keithligh/NewYale`](https://github.com/keithligh/NewYale)，`179,651` 筆），保留高達 `4,096` 筆精確同音字候選。 |
 | **速成五代（香港）** | `速` | 正宗香港五代速成，支援動態常用字置頂、香港標準字形與 HKSCS。 |
 | **倉頡五代（香港）** | `倉` | 香港倉頡五代，保留香港字形寫法（`裏`、`着`、`羣`、`啓`、`邨`、`滙`、`恒`、`麪`）與 `<首碼>*<尾碼>` 萬用字元。 |
@@ -198,12 +198,12 @@
 
 ## 為何選擇 KeyKeyMac
 
-| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.30`，2026） |
+| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.31`，2026） |
 | :--- | :--- | :--- |
 | **系統架構** | 舊式 32 位元 Intel / Objective-C++ | **原生通用執行檔（Apple Silicon `arm64` + Intel `x86_64`）** `InputMethodKit` + 零套件純 Rust 核心 |
 | **詞庫記憶體** | 每鍵查詢 SQLite | **`KKLM2026`（`KeyKeyLexicon.klm`，`35.98 MB`）** 零拷貝 POSIX `mmap(PROT_READ, MAP_SHARED)` 與 FNV-1a 校驗 |
 | **個人詞庫同步** | 舊式跨程序 RPC | macOS 系統內建 **`libsqlite3.dylib`（WAL 模式）** 跨進程 `data_version` 即時同步 |
-| **粵語與香港支援** | 簡單查表或偏重注音 | **連續智慧粵語 Viterbi**（新耶魯預設／耶魯／劉錫祥／教院／粵拼排最後）+ **鬆馳粵拼** + **新耶魯** + 香港 **速成／倉頡 `5代` 與 `3代`** + **五筆畫 G6** |
+| **粵語與香港支援** | 簡單查表或偏重注音 | **連續智慧粵語 Viterbi**（新耶魯預設／耶魯／劉錫祥／教院／粵拼排最後）+ **鬆馳耶魯** + **新耶魯** + 香港 **速成／倉頡 `5代` 與 `3代`** + **五筆畫 G6** |
 | **跨平台相容** | 舊格式互不相通 | 與 [`KeyKeyWin`](https://github.com/keithligh/KeyKeyWin) **100% 相容 `.plist` 與 SQLite WAL 個人詞庫**，Windows ↔ macOS 無縫遷移 |
 | **授權與語料** | 舊式二進位資料庫 | **MIT 開源授權**；**19 個經 SHA-256 校驗的寬鬆純文字資料集** + `Relaxhk.cin`（`MIT`）與 `NewYale.cin`（`MIT`／`CC-BY-4.0`） |
 

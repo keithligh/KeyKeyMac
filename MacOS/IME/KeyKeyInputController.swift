@@ -23,6 +23,14 @@ public final class KeyKeyInputController: IMKInputController {
         return s
     }
 
+    public var isSessionCandidateVisible: Bool {
+        return session?.isCandidateVisible ?? false
+    }
+
+    public func currentSessionSnapshot() -> KeyKeyStepSnapshot? {
+        return session?.snapshotState()
+    }
+
     public override func recognizedEvents(_ sender: Any!) -> Int {
         return Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged]).rawValue)
     }
@@ -118,23 +126,12 @@ public final class KeyKeyInputController: IMKInputController {
         }
 
         if snap.openSymbolWindow {
-            appDelegate?.toolTipAndToast.dismissToolTip()
-            let rect = resolveCaretRect(client: sender)
-            appDelegate?.symbolPanel.toggle(
-                categories: s.runtime.symbolCategories(),
-                appearance: s.runtime.appearanceSettings,
-                caretRect: rect
-            )
+            toggleSymbolPanel(client: sender)
             return true
         }
 
         if snap.openPunctuationKeyboard {
-            appDelegate?.toolTipAndToast.dismissToolTip()
-            let rect = resolveCaretRect(client: sender)
-            appDelegate?.punctuationKeyboard.toggle(
-                appearance: s.runtime.appearanceSettings,
-                caretRect: rect
-            )
+            togglePunctuationKeyboard(client: sender)
             return true
         }
 
@@ -223,23 +220,12 @@ public final class KeyKeyInputController: IMKInputController {
             self.applySnapshot(snap, client: self.currentClient)
         }
         app.floatingBar.onToggleSymbols = { [weak self] in
-            guard let self = self, let s = self.session else { return }
-            self.appDelegate?.toolTipAndToast.dismissToolTip()
-            let rect = self.resolveCaretRect(client: self.currentClient)
-            self.appDelegate?.symbolPanel.toggle(
-                categories: s.runtime.symbolCategories(),
-                appearance: s.runtime.appearanceSettings,
-                caretRect: rect
-            )
+            guard let self = self else { return }
+            self.toggleSymbolPanel(client: self.currentClient)
         }
         app.floatingBar.onToggleKeyboard = { [weak self] in
-            guard let self = self, let s = self.session else { return }
-            self.appDelegate?.toolTipAndToast.dismissToolTip()
-            let rect = self.resolveCaretRect(client: self.currentClient)
-            self.appDelegate?.punctuationKeyboard.toggle(
-                appearance: s.runtime.appearanceSettings,
-                caretRect: rect
-            )
+            guard let self = self else { return }
+            self.togglePunctuationKeyboard(client: self.currentClient)
         }
         app.floatingBar.onBuildMenu = { [weak self] in
             return self?.menu() ?? NSMenu()
@@ -550,10 +536,14 @@ public final class KeyKeyInputController: IMKInputController {
         applySnapshot(snap, client: currentClient)
     }
 
-    @objc private func menuToggleSymbols(_ sender: NSMenuItem) {
+    public func toggleSymbolPanel(client sender: Any?) {
         guard let s = session else { return }
         appDelegate?.toolTipAndToast.dismissToolTip()
-        let rect = resolveCaretRect(client: currentClient)
+        let dismissed = s.dismissAssociatedPhrasesIfAny()
+        if dismissed != nil || (!s.isComposing && (appDelegate?.candidatePanel.isVisible ?? false)) {
+            appDelegate?.candidatePanel.hide()
+        }
+        let rect = resolveCaretRect(client: sender)
         appDelegate?.symbolPanel.toggle(
             categories: s.runtime.symbolCategories(),
             appearance: s.runtime.appearanceSettings,
@@ -561,11 +551,26 @@ public final class KeyKeyInputController: IMKInputController {
         )
     }
 
-    @objc private func menuToggleKeyboard(_ sender: NSMenuItem) {
+    public func togglePunctuationKeyboard(client sender: Any?) {
         guard let s = session else { return }
         appDelegate?.toolTipAndToast.dismissToolTip()
-        let rect = resolveCaretRect(client: currentClient)
-        appDelegate?.punctuationKeyboard.toggle(appearance: s.runtime.appearanceSettings, caretRect: rect)
+        let dismissed = s.dismissAssociatedPhrasesIfAny()
+        if dismissed != nil || (!s.isComposing && (appDelegate?.candidatePanel.isVisible ?? false)) {
+            appDelegate?.candidatePanel.hide()
+        }
+        let rect = resolveCaretRect(client: sender)
+        appDelegate?.punctuationKeyboard.toggle(
+            appearance: s.runtime.appearanceSettings,
+            caretRect: rect
+        )
+    }
+
+    @objc private func menuToggleSymbols(_ sender: NSMenuItem) {
+        toggleSymbolPanel(client: currentClient)
+    }
+
+    @objc private func menuToggleKeyboard(_ sender: NSMenuItem) {
+        togglePunctuationKeyboard(client: currentClient)
     }
 
     @objc private func menuSelectReverseLookup(_ sender: NSMenuItem) {

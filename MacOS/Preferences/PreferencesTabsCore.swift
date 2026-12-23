@@ -474,6 +474,17 @@ struct GenericTabView: View {
                     Text(selectedInfo?.localizedName(uiLang: store.uiLang) ?? store.selectedGenericId)
                         .font(.headline)
 
+                    let builtInSubtitle = KeyKeyLocalization.genericBuiltInSubtitle(
+                        moduleId: store.selectedGenericId,
+                        lang: store.uiLang
+                    )
+                    if !builtInSubtitle.isEmpty {
+                        Text(builtInSubtitle)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     // STRICTLY SCOPED TO `Generic-stroke5-cin` ONLY — Placed ABOVE THE FOLD!
                     if store.isSelectedGenericStroke5 {
                         Text(store.t(

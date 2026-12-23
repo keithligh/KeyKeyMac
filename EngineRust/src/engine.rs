@@ -272,7 +272,7 @@ impl GenericImConfig {
             String::new()
         };
         if lower == "generic-relaxhk-cin" {
-            // Keith Li's personal RelaxHK Cantonese (鬆馳粵拼): live auto-compose + dynamic usage-frequency.
+            // Keith Li's personal RelaxHK Cantonese (鬆馳耶魯): live auto-compose + dynamic usage-frequency.
             Self {
                 compose_while_typing: true,
                 clear_reading_on_error: false,
@@ -2526,7 +2526,7 @@ impl EngineSession {
         self.state_changed = false;
 
         if text.is_empty() {
-            return self.snapshot(rt, false);
+            return self.finalize_step_snapshot(rt, false);
         }
         if self.is_composing() {
             let residue = self.residue_composing_text(rt);
@@ -2541,7 +2541,7 @@ impl EngineSession {
             self.last_committed = filtered;
         }
         self.state_changed = true;
-        self.snapshot(rt, true)
+        self.finalize_step_snapshot(rt, true)
     }
 
     pub fn repeat_last_commit(&mut self, rt: &mut EngineRuntime) -> StepSnapshot {
@@ -2552,17 +2552,17 @@ impl EngineSession {
         self.state_changed = false;
 
         if self.is_composing() || self.candidates.is_visible() {
-            return self.snapshot(rt, false);
+            return self.finalize_step_snapshot(rt, false);
         }
         if self.last_committed.is_empty() {
             self.beep = true;
             self.state_changed = true;
-            return self.snapshot(rt, true);
+            return self.finalize_step_snapshot(rt, true);
         }
         let text = self.last_committed.clone();
         self.committed.push_str(&text);
         self.state_changed = true;
-        self.snapshot(rt, true)
+        self.finalize_step_snapshot(rt, true)
     }
 
     pub fn cancel_candidates(&mut self, rt: &mut EngineRuntime) -> StepSnapshot {
@@ -2582,9 +2582,9 @@ impl EngineSession {
                 self.generic_keys.clear();
             }
             self.state_changed = true;
-            return self.snapshot(rt, true);
+            return self.finalize_step_snapshot(rt, true);
         }
-        self.snapshot(rt, false)
+        self.finalize_step_snapshot(rt, false)
     }
 
     pub fn change_candidate_page(
@@ -2613,7 +2613,7 @@ impl EngineSession {
 
         let total = self.candidates.total_len();
         if !self.candidates.is_visible() || global_idx >= total {
-            return self.snapshot(rt, false);
+            return self.finalize_step_snapshot(rt, false);
         }
         if self.one_key_mode {
             self.one_key_locked = true;
@@ -2627,7 +2627,7 @@ impl EngineSession {
         self.cand_page = global_idx / pp;
         self.cand_highlight = global_idx % pp;
         self.state_changed = true;
-        self.snapshot(rt, true)
+        self.finalize_step_snapshot(rt, true)
     }
 
     pub fn select_candidate_at_page_index(
@@ -2642,11 +2642,11 @@ impl EngineSession {
         self.state_changed = false;
 
         if !self.candidates.is_visible() || page_local_idx >= self.current_page_len() {
-            return self.snapshot(rt, false);
+            return self.finalize_step_snapshot(rt, false);
         }
         let global_idx = self.cand_page * self.per_page() + page_local_idx;
         let ok = self.apply_candidate_index(rt, global_idx);
-        self.snapshot(rt, ok)
+        self.finalize_step_snapshot(rt, ok)
     }
 
     fn apply_candidate_index(&mut self, rt: &mut EngineRuntime, global_idx: usize) -> bool {
@@ -2779,7 +2779,7 @@ impl EngineSession {
             self.committed.clear();
             self.close_candidates();
             self.state_changed = true;
-            Some(self.snapshot(rt, false))
+            Some(self.finalize_step_snapshot(rt, false))
         } else {
             None
         }
@@ -2848,8 +2848,14 @@ impl EngineSession {
         if self.candidates.is_visible() {
             match &self.candidates {
                 CandidateState::Associated(_) => {
+                    let horizontal = rt.appearance.horizontal_candidate_panel;
                     if matches!(key_code, KEY_ESC | KEY_PAGE_DOWN | KEY_PAGE_UP)
                         || (!ctrl && !alt && matches!(key_code, KEY_DOWN | KEY_UP))
+                        || (!horizontal
+                            && !ctrl
+                            && !alt
+                            && !shift
+                            && matches!(key_code, KEY_LEFT | KEY_RIGHT))
                     {
                         return true;
                     }
@@ -3299,18 +3305,18 @@ impl EngineSession {
         // Evaluator around-filter (`Ctrl+9` toggles simple arithmetic expression mode)
         if self.eval_mode {
             let handled = self.handle_evaluator_key(rt, key_code);
-            return self.snapshot(rt, handled);
+            return self.finalize_step_snapshot(rt, handled);
         }
         if self.one_key_mode {
             let handled = self.handle_one_key(rt, key_code, ov_modifiers);
-            return self.snapshot(rt, handled);
+            return self.finalize_step_snapshot(rt, handled);
         }
         if ctrl && !alt && !shift && key_code == b'9' as u32 && !self.is_composing() {
             self.eval_mode = true;
             self.eval_expr.clear();
             self.tooltip.clear();
             self.state_changed = true;
-            return self.snapshot(rt, true);
+            return self.finalize_step_snapshot(rt, true);
         }
 
         // RepeatLastCommitTextKey (`Ctrl+Alt+<key>`, opt-in, default disabled) when idle
@@ -3348,7 +3354,7 @@ impl EngineSession {
                     self.one_key_locked = false;
                     self.refresh_one_key_candidates(rt);
                     self.state_changed = true;
-                    return self.snapshot(rt, true);
+                    return self.finalize_step_snapshot(rt, true);
                 }
             }
         }
@@ -3356,7 +3362,7 @@ impl EngineSession {
         // Handle active candidate panel first (except live ComposeWhileTyping radical keys)
         if self.candidates.is_visible() {
             if let Some(handled) = self.handle_candidate_panel_key(rt, key_code, ov_modifiers) {
-                return self.snapshot(rt, handled);
+                return self.finalize_step_snapshot(rt, handled);
             }
         }
 
@@ -3370,7 +3376,7 @@ impl EngineSession {
             _ => self.handle_generic_cin_key(rt, &active, key_code, ov_modifiers),
         };
         let handled = handled || !self.committed.is_empty();
-        self.snapshot(rt, handled)
+        self.finalize_step_snapshot(rt, handled)
     }
 
     fn handle_evaluator_key(&mut self, rt: &EngineRuntime, key_code: u32) -> bool {
@@ -4087,11 +4093,12 @@ impl EngineSession {
         let shift = (ov_modifiers & MOD_SHIFT) != 0;
         let caps_lock = (ov_modifiers & MOD_CAPSLOCK) != 0;
 
-        // AssociatedPhrase requires Shift+1..9 to pick and supports paging (`PageDown`/`PageUp`/`Up`/`Down`/wheel);
-        // any other typing key dismisses cleanly and passes through.
+        // AssociatedPhrase requires Shift+1..9 to pick and supports 1-press paging
+        // (`PageDown`/`PageUp`/`Up`/`Down`, plus bare `Left`/`Right` in vertical layout matching
+        // `CandidateState::Generic` and `KeyKeyMac`'s `◀ 1/N ▶` footer); any other typing or
+        // editor-selection key (`Shift+Left`/`Shift+Right`, etc.) dismisses cleanly and passes through.
         if matches!(self.candidates, CandidateState::Associated(_)) {
             let pc = self.page_count().max(1);
-            let cur_len = self.current_page_len().max(1);
             let horizontal = rt.appearance.horizontal_candidate_panel;
             match key_code {
                 KEY_ESC => {
@@ -4116,36 +4123,34 @@ impl EngineSession {
                     return Some(true);
                 }
                 KEY_DOWN if !ctrl && !alt => {
-                    if horizontal {
-                        self.cand_page = (self.cand_page + 1) % pc;
-                        self.cand_highlight = 0;
-                    } else if self.cand_highlight + 1 < cur_len {
-                        self.cand_highlight += 1;
-                    } else {
-                        self.cand_page = (self.cand_page + 1) % pc;
-                        self.cand_highlight = 0;
-                    }
+                    self.cand_page = (self.cand_page + 1) % pc;
+                    self.cand_highlight = 0;
                     self.state_changed = true;
                     return Some(true);
                 }
                 KEY_UP if !ctrl && !alt => {
-                    if horizontal {
-                        self.cand_page = if self.cand_page == 0 {
-                            pc - 1
-                        } else {
-                            self.cand_page - 1
-                        };
-                        self.cand_highlight = 0;
-                    } else if self.cand_highlight > 0 {
-                        self.cand_highlight -= 1;
+                    self.cand_page = if self.cand_page == 0 {
+                        pc - 1
                     } else {
-                        self.cand_page = if self.cand_page == 0 {
-                            pc - 1
-                        } else {
-                            self.cand_page - 1
-                        };
-                        self.cand_highlight = self.current_page_len().saturating_sub(1);
-                    }
+                        self.cand_page - 1
+                    };
+                    self.cand_highlight = 0;
+                    self.state_changed = true;
+                    return Some(true);
+                }
+                KEY_RIGHT if !horizontal && !ctrl && !alt && !shift => {
+                    self.cand_page = (self.cand_page + 1) % pc;
+                    self.cand_highlight = 0;
+                    self.state_changed = true;
+                    return Some(true);
+                }
+                KEY_LEFT if !horizontal && !ctrl && !alt && !shift => {
+                    self.cand_page = if self.cand_page == 0 {
+                        pc - 1
+                    } else {
+                        self.cand_page - 1
+                    };
+                    self.cand_highlight = 0;
                     self.state_changed = true;
                     return Some(true);
                 }
@@ -7091,6 +7096,17 @@ impl EngineSession {
         true
     }
 
+    /// Captures a step snapshot and immediately consumes transient per-step outputs
+    /// (`committed`, `beep`, `state_changed`) so subsequent read-only `snapshot()` /
+    /// `kk_session_snapshot` calls never replay an already-delivered commit or beep.
+    fn finalize_step_snapshot(&mut self, rt: &EngineRuntime, handled: bool) -> StepSnapshot {
+        let snap = self.snapshot(rt, handled);
+        self.committed.clear();
+        self.beep = false;
+        self.state_changed = false;
+        snap
+    }
+
     pub fn snapshot(&self, rt: &EngineRuntime, handled: bool) -> StepSnapshot {
         let mut snap = StepSnapshot {
             handled,
@@ -8340,7 +8356,7 @@ aA 大小混合
 
         let relaxhk_cin = CinTable::parse_str(
             "Generic-Relaxhk-cin",
-            "%gen_inp\n%ename RelaxHK\n%cname 鬆馳粵拼\n%tcname 鬆馳粵拼\n%scname 松驰粤拼\n%selkey 1234567890\n%endkey 123456\n%keyname begin\nn n\ng g\no o\n1 1\n2 2\n%keyname end\n%chardef begin\nngo 我\nngo 傲\n%chardef end\n",
+            "%gen_inp\n%ename RelaxHK\n%cname 鬆馳耶魯\n%tcname 鬆馳耶魯\n%scname 松驰耶鲁\n%selkey 1234567890\n%endkey 123456\n%keyname begin\nn n\ng g\no o\n1 1\n2 2\n%keyname end\n%chardef begin\nngo 我\nngo 傲\n%chardef end\n",
         )
         .unwrap();
         let cj5_cin = CinTable::parse_str(
@@ -8390,7 +8406,7 @@ aA 大小混合
             .expect("init zh_HK rt");
         assert_eq!(rt.available_input_methods().len(), 9);
         assert_eq!(rt.available_input_methods()[1].identifier, "Generic-Relaxhk-cin");
-        assert_eq!(rt.available_input_methods()[1].localized_name, "鬆馳粵拼");
+        assert_eq!(rt.available_input_methods()[1].localized_name, "鬆馳耶魯");
 
         // 1. SmartCantonese (default Yale): continuous sentence + low-h + default-OFF fuzzy/abbrev + opt-in + OneKey `y`
         assert!(rt.set_primary_input_method("SmartCantonese"));
@@ -10357,10 +10373,11 @@ go 哥
         const RELAXHK_RAW: &str = include_str!("../../DataTables/Relaxhk.cin");
         let mut relaxhk = CinTable::parse_str("Generic-Relaxhk-cin", RELAXHK_RAW)
             .expect("parse bundled Relaxhk.cin");
+        assert_eq!(relaxhk.cname, "鬆馳耶魯", "Bundled Relaxhk.cin %cname must be 鬆馳耶魯");
         relaxhk.ename = "RelaxHK".to_string();
-        relaxhk.cname = "鬆馳粵拼".to_string();
-        relaxhk.tcname = "鬆馳粵拼".to_string();
-        relaxhk.scname = "松驰粤拼".to_string();
+        relaxhk.cname = "鬆馳耶魯".to_string();
+        relaxhk.tcname = "鬆馳耶魯".to_string();
+        relaxhk.scname = "松驰耶鲁".to_string();
 
         let pair_count: usize = relaxhk.entries.values().map(|v| v.len()).sum();
         assert_eq!(pair_count, 11_671, "Bundled Relaxhk.cin must preserve all 11,671 %chardef pairs");
@@ -10403,7 +10420,7 @@ go 哥
         );
         let ims = rt.available_input_methods();
         assert_eq!(ims[1].identifier, "Generic-Relaxhk-cin");
-        assert_eq!(ims[1].localized_name, "鬆馳粵拼");
+        assert_eq!(ims[1].localized_name, "鬆馳耶魯");
         assert_eq!(rt.lexicon.decoded_system_cin_count(), 0);
 
         assert!(rt.set_primary_input_method("Generic-Relaxhk-cin"));
@@ -14074,78 +14091,136 @@ abc 乙
     }
 
     #[test]
-    fn test_appearance_font_size_clamp_11_to_32_and_keyboard_follow_cursor_keys() {
+    fn test_v1031_issue31_snapshot_single_commit_and_issue32_associated_paging() {
         let root = std::env::temp_dir().join(format!(
-            "kk_engine_appearance_clamp_test_{}",
-            std::process::id()
+            "kkw_v1031_issues31_32_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
-        let _ = fs::remove_dir_all(&root);
-        let user_dir = root.join("user");
+        let data_dir = root.join("Data");
+        let user_dir = root.join("User");
+        fs::create_dir_all(data_dir.join("Databases")).unwrap();
         fs::create_dir_all(&user_dir).unwrap();
-        let data_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .to_path_buf();
-        let plist_path = user_dir.join("com.keykeywin.KeyKey.plist");
 
-        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh-HK".to_string())
-            .expect("runtime init");
-        assert_eq!(rt.appearance_settings().candidate_font_size, 14);
-        assert!(rt.appearance_settings().keyboard_follow_cursor);
+        let simplex_cin = CinTable::parse_str(
+            "Generic-simplex-cin",
+            "%gen_inp\n%ename Quick\n%cname 速成三代\n%selkey 123456789\n%keyname begin\nn 弓\nl 中\nh 竹\ni 戈\n%keyname end\n%chardef begin\nnl 陳\nnl 陣\nhi 我\nhi 凡\n%chardef end\n",
+        )
+        .unwrap();
+        let mut assoc: BTreeMap<String, String> = BTreeMap::new();
+        assoc.insert("陳".to_string(), "生,太,列,舊,述,年,詞,情,放,皮,設,跡".to_string());
+        assoc.insert(
+            "我".to_string(),
+            "哋,係,們,覺得,的,國,想,是,嘅,會,要,有,知,都,同,好,去,做,家".to_string(),
+        );
 
-        let write_plist = |entries: &[(&str, &str)]| {
-            let mut body = String::from(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n",
-            );
-            for (k, v) in entries {
-                body.push_str(&format!("<key>{k}</key><string>{v}</string>\n"));
-            }
-            body.push_str("</dict></plist>\n");
-            fs::write(&plist_path, body).unwrap();
-        };
+        let klm_bytes = crate::klm::build_klm_bytes(&crate::klm::KlmBuildInput {
+            version: "test-v1031-31-32".to_string(),
+            unigrams: BTreeMap::new(),
+            bigrams: Vec::new(),
+            bpmf_fwd: BTreeMap::new(),
+            bpmf_rev: BTreeMap::new(),
+            assoc,
+            tc2sc_stage0: BTreeMap::new(),
+            tc2sc_stage1: BTreeMap::new(),
+            system_cins: vec![simplex_cin],
+            canned_messages_xml:
+                "<plist><dict><key>CannedMessages</key><array></array></dict></plist>".to_string(),
+        })
+        .unwrap();
+        fs::write(data_dir.join("Databases").join("KeyKeyLexicon.klm"), &klm_bytes).unwrap();
+        fs::write(
+            user_dir.join("com.keykeywin.KeyKey.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>PrimaryInputMethod</key><string>Generic-simplex-cin</string><key>ActivatedAroundFilters</key><array><string>AssociatedPhrase</string></array></dict></plist>\n",
+        )
+        .unwrap();
 
-        for (raw, expected) in [
-            ("10", 11),
-            ("11", 11),
-            ("14", 14),
-            ("28", 28),
-            ("29", 29),
-            ("32", 32),
-            ("48", 32),
-            ("invalid", 14),
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir.clone(), "zh_HK".to_string()).unwrap();
+        let mut sess = EngineSession::new();
+        sess.activate(&mut rt);
+
+        // 1. Issue #31: After committing `陳` (both with AssociatedPhrase active and dismissed),
+        //    read-only `snapshot()` MUST return empty `committed_text` and `beep == false`, while
+        //    `repeat_last_commit` still preserves `last_committed` and consumes its own commit once.
+        sess.handle_ov_key(&mut rt, b'n' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'l' as u32, 0, "");
+        let commit_chen = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(commit_chen.committed_text, "陳");
+        assert!(commit_chen.candidate_visible, "AssociatedPhrase must open after committing 陳");
+
+        let snap_while_assoc = sess.snapshot(&rt, true);
+        assert!(
+            snap_while_assoc.committed_text.is_empty() && !snap_while_assoc.beep,
+            "Read-only snapshot() while AssociatedPhrase is open must never replay 陳, got {:?}",
+            snap_while_assoc.committed_text
+        );
+        assert!(snap_while_assoc.candidate_visible);
+
+        let dismissed = sess
+            .dismiss_associated_candidates_if_any(&rt)
+            .expect("AssociatedPhrase must dismiss cleanly");
+        assert!(dismissed.committed_text.is_empty() && !dismissed.candidate_visible && dismissed.state_changed);
+        let snap_idle = sess.snapshot(&rt, false);
+        assert!(snap_idle.committed_text.is_empty() && !snap_idle.beep);
+
+        let repeated = sess.repeat_last_commit(&mut rt);
+        assert_eq!(repeated.committed_text, "陳", "repeat_last_commit must still repeat 陳");
+        assert!(
+            sess.snapshot(&rt, false).committed_text.is_empty(),
+            "snapshot() after repeat_last_commit must also be empty"
+        );
+
+        // 2. Issue #32 (Vertical layout): 1-press Up/Down AND bare Left/Right flip AssociatedPhrase pages;
+        //    Shift+Left / Shift+Right are NOT claimed so editor text selection remains non-modal.
+        sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'i' as u32, 0, "");
+        let assoc_open = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert_eq!(assoc_open.committed_text, "我");
+        assert!(assoc_open.candidate_visible && assoc_open.page_count >= 3 && assoc_open.current_page == 0);
+
+        for &(kc, mods, expect_handled, expect_page) in &[
+            (KEY_DOWN, 0u32, true, 1usize),
+            (KEY_UP, 0u32, true, 0usize),
+            (KEY_RIGHT, 0u32, true, 1usize),
+            (KEY_RIGHT, 0u32, true, 2usize),
+            (KEY_LEFT, 0u32, true, 1usize),
+            (KEY_LEFT, 0u32, true, 0usize),
         ] {
-            write_plist(&[("CandidateListFontSize", raw)]);
-            assert!(rt.check_and_reload_config_if_needed(true, false));
             assert_eq!(
-                rt.appearance_settings().candidate_font_size,
-                expected,
-                "CandidateListFontSize={raw} must resolve to {expected}"
+                sess.test_ov_key(&mut rt, kc, mods),
+                expect_handled,
+                "Vertical AssociatedPhrase test_ov_key mismatch for kc={kc} mods={mods}"
             );
+            let st = sess.handle_ov_key(&mut rt, kc, mods, "");
+            assert_eq!(st.handled, expect_handled);
+            assert!(st.candidate_visible && st.current_page == expect_page && st.highlighted_candidate_index == 0);
         }
 
-        // Absent key falls back to default 14
-        write_plist(&[]);
-        assert!(rt.check_and_reload_config_if_needed(true, false));
-        assert_eq!(rt.appearance_settings().candidate_font_size, 14);
+        // Shift+Left in vertical AssociatedPhrase must pass through (test_ov_key == false) and dismiss.
+        assert!(!sess.test_ov_key(&mut rt, KEY_LEFT, MOD_SHIFT));
+        let shift_left = sess.handle_ov_key(&mut rt, KEY_LEFT, MOD_SHIFT, "");
+        assert!(!shift_left.handled && !shift_left.candidate_visible);
 
-        // Legacy macOS key ShouldKeyboardFollowCursor works when canonical key is absent
-        write_plist(&[("ShouldKeyboardFollowCursor", "false")]);
-        assert!(rt.check_and_reload_config_if_needed(true, false));
-        assert!(!rt.appearance_settings().keyboard_follow_cursor);
+        // 3. Issue #32 (Horizontal layout): 1-press Up/Down still flip pages, while bare Left/Right dismiss.
+        rt.appearance.horizontal_candidate_panel = true;
+        sess.handle_ov_key(&mut rt, b'h' as u32, 0, "");
+        sess.handle_ov_key(&mut rt, b'i' as u32, 0, "");
+        let assoc_h = sess.handle_ov_key(&mut rt, b'1' as u32, 0, "");
+        assert!(assoc_h.candidate_visible && assoc_h.current_page == 0);
+        assert!(sess.test_ov_key(&mut rt, KEY_DOWN, 0));
+        let h_down = sess.handle_ov_key(&mut rt, KEY_DOWN, 0, "");
+        assert!(h_down.handled && h_down.candidate_visible && h_down.current_page == 1);
+        assert!(sess.test_ov_key(&mut rt, KEY_UP, 0));
+        let h_up = sess.handle_ov_key(&mut rt, KEY_UP, 0, "");
+        assert!(h_up.handled && h_up.candidate_visible && h_up.current_page == 0);
+        assert!(!sess.test_ov_key(&mut rt, KEY_RIGHT, 0));
+        let h_right = sess.handle_ov_key(&mut rt, KEY_RIGHT, 0, "");
+        assert!(!h_right.handled && !h_right.candidate_visible);
 
-        // Canonical key KeyboardFormShouldFollowCursor works directly
-        write_plist(&[("KeyboardFormShouldFollowCursor", "false")]);
-        assert!(rt.check_and_reload_config_if_needed(true, false));
-        assert!(!rt.appearance_settings().keyboard_follow_cursor);
-
-        // Canonical key takes precedence over legacy key when both exist
-        write_plist(&[
-            ("KeyboardFormShouldFollowCursor", "true"),
-            ("ShouldKeyboardFollowCursor", "false"),
-        ]);
-        assert!(rt.check_and_reload_config_if_needed(true, false));
-        assert!(rt.appearance_settings().keyboard_follow_cursor);
-
+        sess.deactivate(&mut rt);
         drop(rt);
         let _ = fs::remove_dir_all(&root);
     }

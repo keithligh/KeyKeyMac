@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.30"
+    public static let appVersion = "1.0.31"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.30):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.31):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -85,7 +85,7 @@ public enum KeyKeyLocalization {
             ReverseLookupOption(key: "ReverseLookup-Cantonese-Yale", label: t(lang, zhHK: "反查粵語耶魯拼音 (Yale)", zhCN: "反查粤语耶鲁拼音 (Yale)", en: "Reverse Lookup: Cantonese Yale")),
             ReverseLookupOption(key: "ReverseLookup-Cantonese-SidneyLau", label: t(lang, zhHK: "反查劉錫祥拼音 (Sidney Lau)", zhCN: "反查刘锡祥拼音 (Sidney Lau)", en: "Reverse Lookup: Sidney Lau")),
             ReverseLookupOption(key: "ReverseLookup-Cantonese-EduHK", label: t(lang, zhHK: "反查教育學院拼音 (EduHK)", zhCN: "反查教育学院拼音 (EduHK)", en: "Reverse Lookup: EduHK / ILE")),
-            ReverseLookupOption(key: "ReverseLookup-Generic-Relaxhk-cin", label: t(lang, zhHK: "反查鬆馳粵拼 (RelaxHK)", zhCN: "反查松驰粤拼 (RelaxHK)", en: "Reverse Lookup: RelaxHK Cantonese")),
+            ReverseLookupOption(key: "ReverseLookup-Generic-Relaxhk-cin", label: t(lang, zhHK: "反查鬆馳耶魯 (RelaxHK)", zhCN: "反查松驰耶鲁 (RelaxHK)", en: "Reverse Lookup: RelaxHK Cantonese")),
             ReverseLookupOption(key: "ReverseLookup-Generic-cj-cin", label: t(lang, zhHK: "反查倉頡三代", zhCN: "反查仓颉三代", en: "Reverse Lookup: Cangjie 3")),
             ReverseLookupOption(key: "ReverseLookup-Generic-cj5-hk-cin", label: t(lang, zhHK: "反查倉頡五代（香港）", zhCN: "反查仓颉五代（香港）", en: "Reverse Lookup: Cangjie 5 (HK)")),
             ReverseLookupOption(key: "ReverseLookup-Generic-stroke5-cin", label: t(lang, zhHK: "反查五筆畫", zhCN: "反查五笔画", en: "Reverse Lookup: 5-Stroke")),
@@ -142,10 +142,31 @@ public enum KeyKeyLocalization {
     public static func phraseScopeNote(lang: String) -> String {
         return t(
             lang,
-            zhHK: "適用於「智慧粵語」及「智慧注音」整句詞庫（單字碼表如新耶魯、鬆馳粵拼、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
-            zhCN: "适用于“智慧粤语”及“智慧注音”整句词库（单字码表如新耶鲁、松驰粤拼、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
+            zhHK: "適用於「智慧粵語」及「智慧注音」整句詞庫（單字碼表如新耶魯、鬆馳耶魯、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
+            zhCN: "适用于“智慧粤语”及“智慧注音”整句词库（单字码表如新耶鲁、松驰耶鲁、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
             en: "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character order when dynamic frequency is enabled)."
         )
+    }
+
+    public static func genericBuiltInSubtitle(moduleId: String, lang: String) -> String {
+        switch moduleId {
+        case "Generic-Relaxhk-cin":
+            return t(
+                lang,
+                zhHK: "Keith Li 基於耶魯個人修訂的 .cin 碼表，提供寬鬆拼法容錯，接受多種常見廣東話懶音變體。",
+                zhCN: "Keith Li 基于耶鲁个人修订的 .cin 码表，提供宽松拼法容错，接受多种常见广东话懒音变体。",
+                en: "Keith Li's personal Yale-derived Cantonese .cin table with relaxed spelling tolerance accepting common lazy-sound (懶音) variants."
+            )
+        case "Generic-NewYale-cin":
+            return t(
+                lang,
+                zhHK: "多習慣香港粵語單字 .cin 碼表，融合耶魯、劉錫祥、港式英文拼法、教院及廣東拼音（LSHK 粵拼置於末位）。",
+                zhCN: "多习惯香港粤语单字 .cin 码表，融合耶鲁、刘锡祥、港式英文拼法、教院及广东拼音（LSHK 粤拼置于末位）。",
+                en: "Multi-habit Hong Kong Cantonese single-character .cin table uniting Yale, Sidney Lau, HK English spellings, EduHK, and Guangdong (LSHK Jyutping last)."
+            )
+        default:
+            return ""
+        }
     }
 
     public static let appearancePreviewReading = "m goi sai"
@@ -212,7 +233,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.30):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.31):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

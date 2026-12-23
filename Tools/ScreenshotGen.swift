@@ -593,7 +593,7 @@ private final class ScreenshotRenderer {
             themeMode: "Classic",
             scale: 2.0
         )
-        let classicBar = renderFloatingBar(imName: "鬆馳粵拼", themeMode: "Classic", isAlphanumeric: false, isFullWidth: false, isSimplified: false, scale: 2.0)
+        let classicBar = renderFloatingBar(imName: "鬆馳耶魯", themeMode: "Classic", isAlphanumeric: false, isFullWidth: false, isSimplified: false, scale: 2.0)
         let miniBar = renderFloatingBar(imName: "智慧粵語", themeMode: "Light", isAlphanumeric: false, miniMode: true, scale: 2.0)
 
         let rep = ScreenshotCanvas.makeBitmap(logicalSize: NSSize(width: cardW, height: cardH), scale: scale)

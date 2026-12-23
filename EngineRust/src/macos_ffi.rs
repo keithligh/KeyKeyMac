@@ -798,4 +798,82 @@ mod tests {
         drop(map);
         let _ = fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn test_appearance_font_size_clamp_11_to_32_and_keyboard_follow_cursor_keys() {
+        let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("repo root")
+            .to_path_buf();
+        if !data_dir.join("Databases").join("KeyKeyLexicon.klm").is_file() {
+            return;
+        }
+        let tmp_user = std::env::temp_dir().join(format!(
+            "kk_macos_appearance_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp_user);
+        fs::create_dir_all(&tmp_user).unwrap();
+        let plist_path = tmp_user.join("com.keykeywin.KeyKey.plist");
+
+        let write_plist = |body: &str| {
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n{}\n</dict>\n</plist>\n",
+                body
+            );
+            fs::write(&plist_path, xml).unwrap();
+        };
+
+        let cases: &[(&str, i32)] = &[
+            ("<key>CandidateListFontSize</key><string>10</string>", 11),
+            ("<key>CandidateListFontSize</key><string>11</string>", 11),
+            ("<key>CandidateListFontSize</key><string>14</string>", 14),
+            ("<key>CandidateListFontSize</key><string>28</string>", 28),
+            ("<key>CandidateListFontSize</key><string>29</string>", 29),
+            ("<key>CandidateListFontSize</key><string>32</string>", 32),
+            ("<key>CandidateListFontSize</key><string>48</string>", 32),
+            ("<key>CandidateListFontSize</key><integer>30</integer>", 30),
+            ("<key>CandidateListFontSize</key><string>invalid</string>", 14),
+            ("", 14),
+        ];
+        for (xml_body, expected_pt) in cases {
+            write_plist(xml_body);
+            let rt = crate::engine::EngineRuntime::initialize(
+                data_dir.clone(),
+                tmp_user.clone(),
+                "zh-HK".to_string(),
+            )
+            .expect("EngineRuntime::initialize");
+            assert_eq!(
+                rt.appearance_settings().candidate_font_size,
+                *expected_pt,
+                "CandidateListFontSize case {:?} expected {}",
+                xml_body,
+                expected_pt
+            );
+        }
+
+        // Legacy ShouldKeyboardFollowCursor fallback & canonical KeyboardFormShouldFollowCursor precedence
+        write_plist("<key>ShouldKeyboardFollowCursor</key><string>false</string>");
+        let rt_legacy = crate::engine::EngineRuntime::initialize(
+            data_dir.clone(),
+            tmp_user.clone(),
+            "zh-HK".to_string(),
+        )
+        .expect("init legacy follow cursor");
+        assert!(!rt_legacy.appearance_settings().keyboard_follow_cursor);
+
+        write_plist(
+            "<key>ShouldKeyboardFollowCursor</key><string>false</string><key>KeyboardFormShouldFollowCursor</key><string>true</string>",
+        );
+        let rt_canonical = crate::engine::EngineRuntime::initialize(
+            data_dir,
+            tmp_user.clone(),
+            "zh-HK".to_string(),
+        )
+        .expect("init canonical follow cursor");
+        assert!(rt_canonical.appearance_settings().keyboard_follow_cursor);
+
+        let _ = fs::remove_dir_all(&tmp_user);
+    }
 }

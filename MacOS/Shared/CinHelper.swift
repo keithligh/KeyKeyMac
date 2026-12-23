@@ -303,7 +303,7 @@ public enum KeyKeyCinHelper {
             return i
         }
         return [
-            make("Generic-Relaxhk-cin", tc: "鬆馳粵拼", sc: "松驰粤拼", en: "RelaxHK Cantonese (鬆馳粵拼)"),
+            make("Generic-Relaxhk-cin", tc: "鬆馳耶魯", sc: "松驰耶鲁", en: "RelaxHK Cantonese (鬆馳耶魯)"),
             make("Generic-NewYale-cin", tc: "新耶魯", sc: "新耶鲁", en: "NewYale Cantonese (新耶魯)"),
             make("Generic-simplex-cin", tc: "速成三代", sc: "速成三代", en: "Quick 3"),
             make("Generic-cj-cin", tc: "倉頡三代", sc: "仓颉三代", en: "Cangjie 3"),

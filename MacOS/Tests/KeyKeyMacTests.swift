@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.30-win11-2026", "S2: Lexicon version == 1.0.30-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.31-win11-2026", "S2: Lexicon version == 1.0.31-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -1786,7 +1786,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1038", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1038 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1039", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1039 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2731,6 +2731,319 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 } else {
                     expect(false, "S13g: KeyKeyInputController initialized")
                 }
+            }
+
+            // 13h. v1.0.31 (a): Generic-Relaxhk-cin resolves localized names "鬆馳耶魯" (zh_HK / zh_TW),
+            //      "松驰耶鲁" (zh_CN), and "RelaxHK" (en), zero stale "鬆馳粵拼"/"松驰粤拼", while preserving ngo -> 我.
+            do {
+                let relaxLocChecks: [(String, String)] = [
+                    ("zh_HK", "鬆馳耶魯"),
+                    ("zh_TW", "鬆馳耶魯"),
+                    ("zh_CN", "松驰耶鲁"),
+                    ("en", "RelaxHK")
+                ]
+                var allLocsOK = true
+                var gotMap: [String: String] = [:]
+                for (loc, expectedName) in relaxLocChecks {
+                    let locDir = URL(fileURLWithPath: tempUser).appendingPathComponent("RelaxLoc_\(loc)", isDirectory: true).path
+                    try? fm.createDirectory(atPath: locDir, withIntermediateDirectories: true)
+                    let locRt = KeyKeyRuntime(dataDir: dataDir, userDir: locDir, localeOverride: loc)
+                    let name = locRt.availableInputMethods().first(where: { $0.identifier == "Generic-Relaxhk-cin" })?.localizedName ?? ""
+                    gotMap[loc] = name
+                    if name != expectedName { allLocsOK = false }
+                }
+                let builtInRelax = KeyKeyCinHelper.builtInGenericModules().first(where: { $0.moduleId == "Generic-Relaxhk-cin" })
+                let revZhHK = KeyKeyLocalization.builtInReverseLookupOptions(lang: "zh-HK")
+                    .first(where: { $0.key == "ReverseLookup-Generic-Relaxhk-cin" })?.label ?? ""
+                let revZhCN = KeyKeyLocalization.builtInReverseLookupOptions(lang: "zh-CN")
+                    .first(where: { $0.key == "ReverseLookup-Generic-Relaxhk-cin" })?.label ?? ""
+                let subZhHK = KeyKeyLocalization.genericBuiltInSubtitle(moduleId: "Generic-Relaxhk-cin", lang: "zh-HK")
+                let subZhCN = KeyKeyLocalization.genericBuiltInSubtitle(moduleId: "Generic-Relaxhk-cin", lang: "zh-CN")
+                let subEn = KeyKeyLocalization.genericBuiltInSubtitle(moduleId: "Generic-Relaxhk-cin", lang: "en")
+                let scopeZhHK = KeyKeyLocalization.phraseScopeNote(lang: "zh-HK")
+                let scopeZhCN = KeyKeyLocalization.phraseScopeNote(lang: "zh-CN")
+                expect(allLocsOK
+                       && builtInRelax?.tcname == "鬆馳耶魯"
+                       && builtInRelax?.scname == "松驰耶鲁"
+                       && (builtInRelax?.ename.contains("RelaxHK") ?? false)
+                       && revZhHK.contains("鬆馳耶魯") && revZhCN.contains("松驰耶鲁")
+                       && subZhHK.contains("基於耶魯個人修訂") && subZhCN.contains("基于耶鲁个人修订") && subEn.contains("Yale-derived")
+                       && scopeZhHK.contains("鬆馳耶魯") && scopeZhCN.contains("松驰耶鲁")
+                       && !revZhHK.contains("粵拼") && !scopeZhHK.contains("鬆馳粵拼") && !scopeZhCN.contains("松驰粤拼"),
+                       "S13h: v1.0.31 Generic-Relaxhk-cin localized names & remarks updated to 鬆馳耶魯/松驰耶鲁/RelaxHK (got=\(gotMap))")
+
+                expect(runtime.setPrimaryInputMethod("Generic-Relaxhk-cin"), "S13h: Switch to Generic-Relaxhk-cin")
+                let sRelax = runtime.createSession()
+                sRelax.activate()
+                _ = typeAsciiOV(sRelax, "ngo")
+                let ngoRes = sRelax.handleOVKey(keyCode: UInt32(UInt8(ascii: "1")), modifiers: 0)
+                expect(ngoRes.committedText == "我", "S13h: Generic-Relaxhk-cin preserves ngo + 1 -> '我' (got '\(ngoRes.committedText)')")
+                sRelax.deactivate()
+            }
+
+            // 13i. v1.0.31 (b) / KeyKeyWin#31: After committing "陳" with AssociatedPhrase enabled,
+            //      kk_session_snapshot returns empty committed_text (no duplicate "陳陳"), and opening
+            //      Punctuation Keyboard (Ctrl+Opt+,) or Symbol Panel dismisses AssociatedPhrase cleanly.
+            do {
+                gDocS13.setString("PrimaryInputMethod", "Generic-cj-cin")
+                gDocS13.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+                gDocS13.setString("OneDimensionalCandidatePanelStyle", "vertical")
+                try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                runtime.checkConfigStampsNow(signaled: true)
+
+                let client = TestIMKTextInputClient()
+                if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                    testApp.idleSession?.setAlphanumericMode(false)
+                    testApp.idleSession?.setFullWidthMode(false)
+                    ctrl.activateServer(client)
+
+                    func commitChanWithAssociated() {
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkEscape, characters: "\u{1B}"), client: client)
+                        // Cangjie 3: n l d w = 弓中木田 -> 陳
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2D, characters: "n"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x25, characters: "l"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x02, characters: "d"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x0D, characters: "w"), client: client)
+                        _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkSpace, characters: " "), client: client)
+                    }
+
+                    commitChanWithAssociated()
+                    let snapAfterChan = ctrl.currentSessionSnapshot()
+                    let assocVisibleBeforePunct = testApp.candidatePanel.isVisible && ctrl.isSessionCandidateVisible
+                    expect(client.committed == "陳"
+                           && (snapAfterChan?.committedText.isEmpty ?? false)
+                           && assocVisibleBeforePunct,
+                           "S13i: Committing '陳' opens AssociatedPhrase and snapshotState().committedText is empty (no '陳陳', committed='\(client.committed)', snap='\(snapAfterChan?.committedText ?? "nil")')")
+
+                    // Opening Punctuation Keyboard via Ctrl+Opt+, dismisses AssociatedPhrase and hides candidatePanel
+                    let openPunctHandled = ctrl.handle(
+                        makeKeyDownEvent(keyCode: MacKeyTranslator.vkComma, characters: ",", modifierFlags: [.control, .option]),
+                        client: client
+                    )
+                    expect(openPunctHandled
+                           && testApp.punctuationKeyboard.isVisible
+                           && !testApp.candidatePanel.isVisible
+                           && !ctrl.isSessionCandidateVisible
+                           && client.committed == "陳",
+                           "S13i: Ctrl+Opt+, opens Punctuation Keyboard, dismisses AssociatedPhrase, hides candidatePanel, and never replays '陳'")
+                    testApp.punctuationKeyboard.hide()
+
+                    // Opening Symbol Panel via controller helper (Floating Bar / Menu Bar / Ctrl+Opt+.) dismisses AssociatedPhrase
+                    commitChanWithAssociated()
+                    let assocVisibleBeforeSym = testApp.candidatePanel.isVisible && ctrl.isSessionCandidateVisible
+                    ctrl.toggleSymbolPanel(client: client)
+                    expect(assocVisibleBeforeSym
+                           && testApp.symbolPanel.isVisible
+                           && !testApp.candidatePanel.isVisible
+                           && !ctrl.isSessionCandidateVisible
+                           && client.committed == "陳陳",
+                           "S13i: toggleSymbolPanel dismisses AssociatedPhrase, hides candidatePanel, and preserves exact commit count ('\(client.committed)')")
+                    testApp.symbolPanel.hide()
+
+                    ctrl.deactivateServer(client)
+                    testApp.hideAllPanels()
+                } else {
+                    expect(false, "S13i: KeyKeyInputController initialized")
+                }
+            }
+
+            // 13j. v1.0.31 (c) / KeyKeyWin#30: Strict Jyutping "dukjamj" excludes Sidney Lau "枝",
+            //      pinning "讀音" preserves "讀音j" without reverting/looping, and selecting "要" yields "讀音要".
+            do {
+                let jpDir = URL(fileURLWithPath: tempUser).appendingPathComponent("JyutpingIssue30", isDirectory: true).path
+                try? fm.createDirectory(atPath: jpDir, withIntermediateDirectories: true)
+                let jpGenPath = KeyKeyPlistStore.pathForModule(userDir: jpDir)
+                let jpGenDoc = KeyKeyPlistDocument()
+                jpGenDoc.setString("PrimaryInputMethod", "SmartCantonese")
+                jpGenDoc.setArray("ActivatedAroundFilters", [])
+                try? KeyKeyPlistStore.saveAtomic(path: jpGenPath, doc: jpGenDoc)
+
+                let jpScPath = KeyKeyPlistStore.pathForModule(userDir: jpDir, moduleSuffix: "SmartCantonese")
+                let jpScDoc = KeyKeyPlistDocument()
+                jpScDoc.setString("RomanizationScheme", "Jyutping")
+                jpScDoc.setBool("UseDynamicFrequency", false)
+                try? KeyKeyPlistStore.saveAtomic(path: jpScPath, doc: jpScDoc)
+
+                let jpRt = KeyKeyRuntime(dataDir: dataDir, userDir: jpDir, localeOverride: "zh_HK")
+                let jpSession = jpRt.createSession()
+                jpSession.activate()
+
+                func selectCandidateByText(_ sess: KeyKeySession, initial: KeyKeyStepSnapshot, target: String) -> KeyKeyStepSnapshot? {
+                    var cur = initial
+                    let maxPages = max(cur.pageCount, 1)
+                    for _ in 0..<maxPages {
+                        if let localIdx = cur.candidates.firstIndex(of: target) {
+                            return sess.selectCandidate(pageLocalIndex: localIdx)
+                        }
+                        cur = sess.handleOVKey(keyCode: UInt32(KK_KEY_PAGE_DOWN), modifiers: 0)
+                    }
+                    return nil
+                }
+
+                let (_, dukRes) = typeAsciiOV(jpSession, "dukjamj")
+                let noSidneyLauZi = !dukRes.allCandidates.contains(where: { $0.contains("枝") })
+                let afterPin = selectCandidateByText(jpSession, initial: dukRes, target: "讀音")
+                let pinnedPreservesJ = (afterPin?.composingText == "讀音j")
+                    && !(afterPin?.allCandidates.contains("枝") ?? true)
+                    && (afterPin?.allCandidates.contains("要") ?? false)
+                let afterJiu = afterPin.flatMap { selectCandidateByText(jpSession, initial: $0, target: "要") }
+                var finalResultText = ""
+                if let r = afterJiu {
+                    if !r.committedText.isEmpty {
+                        finalResultText = r.committedText
+                    } else if r.composingText == "讀音要" {
+                        finalResultText = jpSession.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0).committedText
+                    } else {
+                        finalResultText = r.composingText
+                    }
+                }
+                expect(noSidneyLauZi && pinnedPreservesJ && finalResultText == "讀音要",
+                       "S13j: v1.0.31 (#30) Strict Jyutping 'dukjamj' excludes '枝', pinning '讀音' keeps '讀音j' (got '\(afterPin?.composingText ?? "nil")'), selecting '要' yields '讀音要' (got '\(finalResultText)')")
+                jpSession.deactivate()
+            }
+
+            // 13k. v1.0.31 (d) / KeyKeyWin#32: Vertical AssociatedPhrase after "我" flips page 0 -> 1 on
+            //      1 press of Right/Down, 1 -> 0 on 1 press of Left/Up, and Shift+Left dismisses & passes through.
+            do {
+                gDocS13.setString("PrimaryInputMethod", "Generic-Relaxhk-cin")
+                gDocS13.setString("OneDimensionalCandidatePanelStyle", "vertical")
+                gDocS13.setArray("ActivatedAroundFilters", ["AssociatedPhrase"])
+                try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                runtime.checkConfigStampsNow(signaled: true)
+
+                let client = TestIMKTextInputClient()
+                if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                    testApp.idleSession?.setAlphanumericMode(false)
+                    testApp.idleSession?.setFullWidthMode(false)
+                    ctrl.activateServer(client)
+
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2D, characters: "n"), client: client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x05, characters: "g"), client: client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x1F, characters: "o"), client: client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x12, characters: "1"), client: client)
+
+                    let p0 = ctrl.currentSessionSnapshot()
+                    let initOK = client.committed == "我"
+                        && testApp.candidatePanel.isVisible
+                        && !(p0?.candidateHorizontal ?? true)
+                        && (p0?.pageCount ?? 0) >= 2
+                        && (p0?.currentPage ?? -1) == 0
+
+                    let rightHandled = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkRight, characters: ""), client: client)
+                    let pAfterRight = ctrl.currentSessionSnapshot()?.currentPage ?? -1
+
+                    let leftHandled = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkLeft, characters: ""), client: client)
+                    let pAfterLeft = ctrl.currentSessionSnapshot()?.currentPage ?? -1
+
+                    let downHandled = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkDown, characters: ""), client: client)
+                    let pAfterDown = ctrl.currentSessionSnapshot()?.currentPage ?? -1
+
+                    let upHandled = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkUp, characters: ""), client: client)
+                    let pAfterUp = ctrl.currentSessionSnapshot()?.currentPage ?? -1
+
+                    let shiftLeftHandled = ctrl.handle(
+                        makeKeyDownEvent(keyCode: MacKeyTranslator.vkLeft, characters: "", modifierFlags: [.shift]),
+                        client: client
+                    )
+                    let dismissedClean = !shiftLeftHandled
+                        && !testApp.candidatePanel.isVisible
+                        && !ctrl.isSessionCandidateVisible
+
+                    expect(initOK
+                           && rightHandled && pAfterRight == 1
+                           && leftHandled && pAfterLeft == 0
+                           && downHandled && pAfterDown == 1
+                           && upHandled && pAfterUp == 0
+                           && dismissedClean,
+                           "S13k: v1.0.31 (#32) Vertical AssociatedPhrase after '我' flips 0->1->0 on 1-press Right/Left & Down/Up (R=\(pAfterRight), L=\(pAfterLeft), D=\(pAfterDown), U=\(pAfterUp)) and Shift+Left dismisses & passes through (handled=\(shiftLeftHandled))")
+
+                    ctrl.deactivateServer(client)
+                    testApp.hideAllPanels()
+                } else {
+                    expect(false, "S13k: KeyKeyInputController initialized")
+                }
+            }
+
+            // 13l. v1.0.31 (e) / KeyKeyWin#29: CandidateListFontSize persists as a valid integer,
+            //      KeyKeyPlistStore.load guards <integer>/<real> vs <true/>, and live handleConfigReloadNotification
+            //      resizes an already-open CandidatePanel immediately without restarting the IME.
+            do {
+                let numPlistPath = URL(fileURLWithPath: tempUser).appendingPathComponent("NumTagGuard.plist").path
+                let rawNumXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>CandidateListFontSize</key>
+                    <integer>28</integer>
+                    <key>FloatFontSize</key>
+                    <real>30.0</real>
+                    <key>IntOne</key>
+                    <integer>1</integer>
+                    <key>BoolTrue</key>
+                    <true/>
+                </dict>
+                </plist>
+                """
+                try? rawNumXml.write(toFile: numPlistPath, atomically: true, encoding: .utf8)
+                let loadedNum = KeyKeyPlistStore.load(path: numPlistPath)
+                expect(loadedNum.getString("CandidateListFontSize") == "28"
+                       && loadedNum.getString("FloatFontSize") == "30"
+                       && loadedNum.getString("IntOne") == "1"
+                       && loadedNum.getString("BoolTrue") == "true",
+                       "S13l: KeyKeyPlistStore.load parses <integer>28, <real>30.0, <integer>1 (not 'true'), and <true/> cleanly")
+
+                // Live reload on open CandidatePanel inside KeyKeyInputController (14pt -> 32pt without restart)
+                gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
+                gDocS13.setString("OneDimensionalCandidatePanelStyle", "vertical")
+                gDocS13.setString("CandidateListFontSize", "14")
+                gDocS13.setArray("ActivatedAroundFilters", [])
+                try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                runtime.checkConfigStampsNow(signaled: true)
+
+                let client = TestIMKTextInputClient()
+                if let ctrl = KeyKeyInputController(server: nil, delegate: nil, client: nil) {
+                    testApp.idleSession?.setAlphanumericMode(false)
+                    ctrl.activateServer(client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x2D, characters: "n"), client: client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x0E, characters: "e"), client: client)
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: 0x22, characters: "i"), client: client)
+
+                    let openAt14 = testApp.candidatePanel.isVisible
+                        && testApp.candidatePanel.currentCandidateFontPointSize == 14
+                    let h14 = testApp.candidatePanel.currentFrame.height
+
+                    // Persist 32pt via PreferencesStore to the live runtime userDir and signal reload
+                    let savedLive = MainActor.assumeIsolated { () -> Bool in
+                        let liveStore = PreferencesStore(userDir: runtime.userDirectory, dataDir: dataDir)
+                        liveStore.candidateFontSize = 32
+                        liveStore.markDirty()
+                        return liveStore.saveAll()
+                    }
+                    let diskAfterSave = KeyKeyPlistStore.load(path: genPlistS13)
+                    let validIntOnDisk = (Int(diskAfterSave.getString("CandidateListFontSize")) == 32)
+
+                    ctrl.handleConfigReloadNotification()
+
+                    let openAt32 = testApp.candidatePanel.isVisible
+                        && runtime.appearanceSettings.candidateFontSize == 32
+                        && testApp.candidatePanel.currentCandidateFontPointSize == 32
+                        && testApp.candidatePanel.currentFrame.height > h14
+                    expect(openAt14 && savedLive && validIntOnDisk && openAt32,
+                           "S13l: v1.0.31 (#29) CandidateListFontSize saves valid integer 32 and live handleConfigReloadNotification resizes open CandidatePanel immediately (14pt h=\(h14) -> 32pt h=\(testApp.candidatePanel.currentFrame.height))")
+
+                    _ = ctrl.handle(makeKeyDownEvent(keyCode: MacKeyTranslator.vkEscape, characters: "\u{1B}"), client: client)
+                    ctrl.deactivateServer(client)
+                    testApp.hideAllPanels()
+                } else {
+                    expect(false, "S13l: KeyKeyInputController initialized")
+                }
+
+                // Restore 14pt default for subsequent tests
+                gDocS13.setString("CandidateListFontSize", "14")
+                gDocS13.setString("PrimaryInputMethod", "SmartCantonese")
+                try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
+                runtime.checkConfigStampsNow(signaled: true)
             }
 
             // Restore test config

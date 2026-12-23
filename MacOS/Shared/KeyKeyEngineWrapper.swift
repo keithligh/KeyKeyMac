@@ -561,6 +561,13 @@ public final class KeyKeySession {
         return populateSnapshotLocked(handled: false)
     }
 
+    @discardableResult
+    public func dismissAssociatedPhrasesIfAny() -> KeyKeyStepSnapshot? {
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        return dismissAssociatedIfAnyLocked()
+    }
+
     public func toggleAlphanumericModeWithToast() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
@@ -615,6 +622,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         shiftTapPending = false
+        _ = dismissAssociatedIfAnyLocked()
         var res = populateSnapshotLocked(handled: true)
         let enabled = runtime.toggleSimplifiedChinese()
         res.handled = true
@@ -797,7 +805,7 @@ public final class KeyKeySession {
         // Ctrl+Opt+, : open 46-key QWERTY punctuation keyboard
         if input.keyCode == MacKeyTranslator.vkComma && ctrlDown && optDown {
             if testOnly { res.handled = true; return res }
-            res = populateSnapshotLocked(handled: true)
+            res = dismissAssociatedIfAnyLocked() ?? populateSnapshotLocked(handled: true)
             res.handled = true
             res.openPunctuationKeyboard = true
             return res
@@ -806,7 +814,7 @@ public final class KeyKeySession {
         // Ctrl+Opt+. : toggle persistent Symbol Table window
         if input.keyCode == MacKeyTranslator.vkPeriod && ctrlDown && optDown {
             if testOnly { res.handled = true; return res }
-            res = populateSnapshotLocked(handled: true)
+            res = dismissAssociatedIfAnyLocked() ?? populateSnapshotLocked(handled: true)
             res.handled = true
             res.openSymbolWindow = true
             return res

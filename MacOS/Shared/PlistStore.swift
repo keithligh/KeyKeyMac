@@ -216,10 +216,14 @@ public enum KeyKeyPlistStore {
         for (k, v) in dict {
             if let s = v as? String {
                 doc.setString(k, s)
-            } else if let b = v as? Bool {
+            } else if CFGetTypeID(v as CFTypeRef) == CFBooleanGetTypeID(), let b = v as? Bool {
                 doc.setBool(k, b)
             } else if let n = v as? NSNumber {
-                doc.setString(k, n.stringValue)
+                if CFNumberIsFloatType(n) {
+                    doc.setString(k, "\(Int(n.doubleValue.rounded()))")
+                } else {
+                    doc.setString(k, n.stringValue)
+                }
             } else if let arr = v as? [String] {
                 doc.setArray(k, arr)
             } else if let arrAny = v as? [Any] {
