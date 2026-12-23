@@ -1728,9 +1728,7 @@ impl EngineRuntime {
             }
         }
         let sz = root.get_i32("CandidateListFontSize", 14);
-        if (11..=28).contains(&sz) {
-            app.candidate_font_size = sz;
-        }
+        app.candidate_font_size = sz.clamp(11, 32);
         app.show_notify_window = root.get_bool("ShouldUseNotifyWindow", false);
         app.play_sound_on_typing_error = root.get_bool("ShouldPlaySoundOnTypingError", true);
         app.ignore_shift_toggle = root.get_bool("IgnoreShiftAsAlphanumericModeToggleKey", true);
@@ -1808,7 +1806,11 @@ impl EngineRuntime {
         app.floating_bar_pos_y = root.get_i32("FloatingBarPosY", -1);
         app.transparent_status_bar = root.get_bool("ShouldUseTransparentStatusBar", false);
         app.use_floating_input_buffer = root.get_bool("ShouldUseFloatingInputBuffer", false);
-        app.keyboard_follow_cursor = root.get_bool("KeyboardFormShouldFollowCursor", true);
+        app.keyboard_follow_cursor = if root.get_str("KeyboardFormShouldFollowCursor").is_some() {
+            root.get_bool("KeyboardFormShouldFollowCursor", true)
+        } else {
+            root.get_bool("ShouldKeyboardFollowCursor", true)
+        };
         app.highlight_color = root
             .get_str("HighlightColor")
             .unwrap_or("")
@@ -14067,6 +14069,83 @@ abc 乙
         sess.handle_ov_key(&mut rt, KEY_ESC, 0, "");
 
         sess.deactivate(&mut rt);
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_appearance_font_size_clamp_11_to_32_and_keyboard_follow_cursor_keys() {
+        let root = std::env::temp_dir().join(format!(
+            "kk_engine_appearance_clamp_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let user_dir = root.join("user");
+        fs::create_dir_all(&user_dir).unwrap();
+        let data_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let plist_path = user_dir.join("com.keykeywin.KeyKey.plist");
+
+        let mut rt = EngineRuntime::initialize(data_dir, user_dir, "zh-HK".to_string())
+            .expect("runtime init");
+        assert_eq!(rt.appearance_settings().candidate_font_size, 14);
+        assert!(rt.appearance_settings().keyboard_follow_cursor);
+
+        let write_plist = |entries: &[(&str, &str)]| {
+            let mut body = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n",
+            );
+            for (k, v) in entries {
+                body.push_str(&format!("<key>{k}</key><string>{v}</string>\n"));
+            }
+            body.push_str("</dict></plist>\n");
+            fs::write(&plist_path, body).unwrap();
+        };
+
+        for (raw, expected) in [
+            ("10", 11),
+            ("11", 11),
+            ("14", 14),
+            ("28", 28),
+            ("29", 29),
+            ("32", 32),
+            ("48", 32),
+            ("invalid", 14),
+        ] {
+            write_plist(&[("CandidateListFontSize", raw)]);
+            assert!(rt.check_and_reload_config_if_needed(true, false));
+            assert_eq!(
+                rt.appearance_settings().candidate_font_size,
+                expected,
+                "CandidateListFontSize={raw} must resolve to {expected}"
+            );
+        }
+
+        // Absent key falls back to default 14
+        write_plist(&[]);
+        assert!(rt.check_and_reload_config_if_needed(true, false));
+        assert_eq!(rt.appearance_settings().candidate_font_size, 14);
+
+        // Legacy macOS key ShouldKeyboardFollowCursor works when canonical key is absent
+        write_plist(&[("ShouldKeyboardFollowCursor", "false")]);
+        assert!(rt.check_and_reload_config_if_needed(true, false));
+        assert!(!rt.appearance_settings().keyboard_follow_cursor);
+
+        // Canonical key KeyboardFormShouldFollowCursor works directly
+        write_plist(&[("KeyboardFormShouldFollowCursor", "false")]);
+        assert!(rt.check_and_reload_config_if_needed(true, false));
+        assert!(!rt.appearance_settings().keyboard_follow_cursor);
+
+        // Canonical key takes precedence over legacy key when both exist
+        write_plist(&[
+            ("KeyboardFormShouldFollowCursor", "true"),
+            ("ShouldKeyboardFollowCursor", "false"),
+        ]);
+        assert!(rt.check_and_reload_config_if_needed(true, false));
+        assert!(rt.appearance_settings().keyboard_follow_cursor);
+
         drop(rt);
         let _ = fs::remove_dir_all(&root);
     }

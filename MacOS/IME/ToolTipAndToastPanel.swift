@@ -151,7 +151,7 @@ public final class KeyKeyToolTipAndToastController {
                 toolTipView = v
             }
             let pal = KeyKeyThemePalette.resolve(appearance: appearance)
-            let fontSize = CGFloat(max(12, min(20, appearance.candidateFontSize - 1)))
+            let fontSize = CGFloat(max(12, min(22, appearance.candidateFontSize - 1)))
             let sz = measureBubble(text: trimmed, fontSize: fontSize, maxWidth: 420)
             let origin = KeyKeyPanelPositioning.anchorBelowOrAbove(panelSize: sz, caretRect: caretRect, verticalGap: 10)
             toolTipView?.palette = pal

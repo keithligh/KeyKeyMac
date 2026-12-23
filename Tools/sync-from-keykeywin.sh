@@ -282,6 +282,40 @@ if "#[cfg(windows)]\n        {\n            let write_err = fs::OpenOptions::new
 
 if updated_klm != norm_klm:
     klm_path.write_bytes(updated_klm.replace("\n", eol_klm).encode("utf-8"))
+
+# 3. EngineRust/src/engine.rs
+engine_path = root / "EngineRust" / "src" / "engine.rs"
+raw_eng = engine_path.read_bytes().decode("utf-8")
+eol_eng = "\r\n" if "\r\n" in raw_eng else "\n"
+norm_eng = raw_eng.replace("\r\n", "\n")
+updated_eng = norm_eng
+
+old_font_guard = """        let sz = root.get_i32("CandidateListFontSize", 14);
+        if (11..=28).contains(&sz) {
+            app.candidate_font_size = sz;
+        }"""
+new_font_clamp = """        let sz = root.get_i32("CandidateListFontSize", 14);
+        app.candidate_font_size = sz.clamp(11, 32);"""
+if new_font_clamp not in updated_eng:
+    if old_font_guard in updated_eng:
+        updated_eng = updated_eng.replace(old_font_guard, new_font_clamp, 1)
+    elif "CandidateListFontSize" in updated_eng and ".clamp(11, 32)" not in updated_eng:
+        print("[WARN] EngineRust/src/engine.rs CandidateListFontSize block changed upstream without .clamp(11, 32); inspect before building.", file=sys.stderr)
+
+old_kb_follow = '        app.keyboard_follow_cursor = root.get_bool("KeyboardFormShouldFollowCursor", true);'
+new_kb_follow = """        app.keyboard_follow_cursor = if root.get_str("KeyboardFormShouldFollowCursor").is_some() {
+            root.get_bool("KeyboardFormShouldFollowCursor", true)
+        } else {
+            root.get_bool("ShouldKeyboardFollowCursor", true)
+        };"""
+if "ShouldKeyboardFollowCursor" not in updated_eng:
+    if old_kb_follow in updated_eng:
+        updated_eng = updated_eng.replace(old_kb_follow, new_kb_follow, 1)
+    elif "KeyboardFormShouldFollowCursor" in updated_eng:
+        print("[WARN] EngineRust/src/engine.rs KeyboardFormShouldFollowCursor block changed upstream; inspect before building.", file=sys.stderr)
+
+if updated_eng != norm_eng:
+    engine_path.write_bytes(updated_eng.replace("\n", eol_eng).encode("utf-8"))
 PY
 
 echo ""

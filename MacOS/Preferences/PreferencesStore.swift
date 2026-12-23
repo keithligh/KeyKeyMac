@@ -119,6 +119,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var genStroke5Numpad: Bool = false
 
     // Tab 6: Appearance
+    public static let candidateFontSizeRange: ClosedRange<Int> = 11...32
     @Published public var horizontalCandidatePanel: Bool = false
     @Published public var themeMode: String = "Auto"
     @Published public var candidateFontSize: Int = 14
@@ -427,7 +428,10 @@ public final class PreferencesStore: ObservableObject {
         // Appearance
         horizontalCandidatePanel = generalDoc.getString("OneDimensionalCandidatePanelStyle", defaultValue: "vertical").lowercased() == "horizontal"
         themeMode = generalDoc.getString("Win11ThemeMode", defaultValue: "Auto")
-        candidateFontSize = max(10, min(32, generalDoc.getInt("CandidateListFontSize", defaultValue: 14)))
+        candidateFontSize = max(
+            Self.candidateFontSizeRange.lowerBound,
+            min(Self.candidateFontSizeRange.upperBound, generalDoc.getInt("CandidateListFontSize", defaultValue: 14))
+        )
         let rawHighlightColor = generalDoc.getString("HighlightColor", defaultValue: "")
         let rawCandBgColor = generalDoc.hasKey("CandidateWindowBackgroundColor")
             ? generalDoc.getString("CandidateWindowBackgroundColor", defaultValue: "")
@@ -441,7 +445,9 @@ public final class PreferencesStore: ObservableObject {
         showFloatingBar = generalDoc.getBool("ShouldShowFloatingBar", defaultValue: true)
         transparentStatusBar = generalDoc.getBool("ShouldUseTransparentStatusBar", defaultValue: false)
         useFloatingInputBuffer = generalDoc.getBool("ShouldUseFloatingInputBuffer", defaultValue: false)
-        keyboardFollowCursor = generalDoc.getBool("ShouldKeyboardFollowCursor", defaultValue: true)
+        keyboardFollowCursor = generalDoc.hasKey("KeyboardFormShouldFollowCursor")
+            ? generalDoc.getBool("KeyboardFormShouldFollowCursor", defaultValue: true)
+            : generalDoc.getBool("ShouldKeyboardFollowCursor", defaultValue: true)
         showNotifyWindow = generalDoc.getBool("ShouldUseNotifyWindow", defaultValue: false)
         playSoundOnError = generalDoc.getBool("ShouldPlaySoundOnTypingError", defaultValue: true)
 
@@ -654,7 +660,11 @@ public final class PreferencesStore: ObservableObject {
 
         generalDoc.setString("OneDimensionalCandidatePanelStyle", horizontalCandidatePanel ? "horizontal" : "vertical")
         generalDoc.setString("Win11ThemeMode", themeMode)
-        generalDoc.setString("CandidateListFontSize", "\(candidateFontSize)")
+        let clampedFontSize = max(
+            Self.candidateFontSizeRange.lowerBound,
+            min(Self.candidateFontSizeRange.upperBound, candidateFontSize)
+        )
+        generalDoc.setString("CandidateListFontSize", "\(clampedFontSize)")
         let normHighlight = KeyKeyThemePalette.normalizeStoredCandidateColor(highlightColor)
         let normBg = KeyKeyThemePalette.normalizeStoredCandidateColor(backgroundColor)
         let normText = KeyKeyThemePalette.normalizeStoredCandidateColor(textColor)
@@ -666,7 +676,8 @@ public final class PreferencesStore: ObservableObject {
         generalDoc.setBool("ShouldShowFloatingBar", showFloatingBar)
         generalDoc.setBool("ShouldUseTransparentStatusBar", transparentStatusBar)
         generalDoc.setBool("ShouldUseFloatingInputBuffer", useFloatingInputBuffer)
-        generalDoc.setBool("ShouldKeyboardFollowCursor", keyboardFollowCursor)
+        generalDoc.setBool("KeyboardFormShouldFollowCursor", keyboardFollowCursor)
+        generalDoc.removeKey("ShouldKeyboardFollowCursor")
         generalDoc.setBool("ShouldUseNotifyWindow", showNotifyWindow)
         generalDoc.setBool("ShouldPlaySoundOnTypingError", playSoundOnError)
 
@@ -723,6 +734,7 @@ public final class PreferencesStore: ObservableObject {
             }
             KeyKeyPlistStore.signalConfigReload(userDir: userDir)
             suppressDirty = true
+            candidateFontSize = clampedFontSize
             associatedPhraseMode = normAssocMode
             highlightColor = normHighlight
             backgroundColor = normBg

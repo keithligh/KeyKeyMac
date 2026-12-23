@@ -105,7 +105,7 @@ struct AppearanceTabView: View {
 
                         Stepper(
                             value: store.deferredBinding(\.candidateFontSize),
-                            in: 10...32
+                            in: PreferencesStore.candidateFontSizeRange
                         ) {
                             Text("\(store.t("候選字體大小：", "候选字体大小：", "Candidate Font Size:")) \(store.candidateFontSize) pt")
                         }
@@ -140,7 +140,7 @@ struct AppearanceTabView: View {
                     let pal = KeyKeyThemePalette.resolve(appearance: previewAppearance)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(KeyKeyLocalization.appearancePreviewReading)
-                            .font(.system(size: CGFloat(max(11, store.candidateFontSize - 1)), weight: .medium))
+                            .font(.system(size: CGFloat(max(11, min(28, store.candidateFontSize - 1))), weight: .medium))
                             .foregroundColor(Color(nsColor: pal.headerText))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -153,7 +153,7 @@ struct AppearanceTabView: View {
                             HStack(spacing: 8) {
                                 ForEach(Array(items.enumerated()), id: \.offset) { idx, pair in
                                     HStack(spacing: 4) {
-                                        Text(pair.0).font(.system(size: CGFloat(max(10, store.candidateFontSize - 2)), weight: .semibold))
+                                        Text(pair.0).font(.system(size: CGFloat(max(10, min(28, store.candidateFontSize - 2))), weight: .semibold))
                                         Text(pair.1).font(.system(size: CGFloat(store.candidateFontSize)))
                                     }
                                     .padding(.horizontal, 6).padding(.vertical, 3)
@@ -166,7 +166,7 @@ struct AppearanceTabView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 ForEach(Array(items.enumerated()), id: \.offset) { idx, pair in
                                     HStack(spacing: 6) {
-                                        Text(pair.0).font(.system(size: CGFloat(max(10, store.candidateFontSize - 2)), weight: .semibold))
+                                        Text(pair.0).font(.system(size: CGFloat(max(10, min(28, store.candidateFontSize - 2))), weight: .semibold))
                                         Text(pair.1).font(.system(size: CGFloat(store.candidateFontSize)))
                                         Spacer()
                                     }
@@ -176,7 +176,7 @@ struct AppearanceTabView: View {
                                     .cornerRadius(5)
                                 }
                             }
-                            .frame(width: 180)
+                            .frame(width: max(180, CGFloat(store.candidateFontSize) * 7.5))
                         }
                     }
                     .padding(8)
@@ -199,8 +199,29 @@ struct AppearanceTabView: View {
                 }
 
                 GroupBox(store.t("即時打字測試區", "实时打字测试区", "Live Typing Sandbox")) {
-                    TextField(store.t("在此處直接切換 KeyKey 測試輸入...", "在此处直接切换 KeyKey 测试输入...", "Type here with KeyKey to test..."), text: store.textFieldBinding(\.sandboxText, marksDirty: false))
-                        .padding(6)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if store.isDirty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "info.circle.fill")
+                                    .foregroundColor(.orange)
+                                Text(store.t(
+                                    "尚有未套用的設定變更 — 按「立即套用」即可在下方測試最新設定。",
+                                    "尚有未应用的设置更改 — 按“立即应用”即可在下方测试最新设置。",
+                                    "Unapplied changes — click Apply Now to test your updated settings below."
+                                ))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                Spacer()
+                                Button(store.t("立即套用", "立即应用", "Apply Now")) {
+                                    store.flushPendingViewActions()
+                                    _ = store.saveAll()
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+                        TextField(store.t("在此處直接切換 KeyKey 測試輸入...", "在此处直接切换 KeyKey 测试输入...", "Type here with KeyKey to test..."), text: store.textFieldBinding(\.sandboxText, marksDirty: false))
+                    }
+                    .padding(6)
                 }
             }
             .padding(14)

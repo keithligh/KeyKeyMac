@@ -156,6 +156,19 @@ public final class KeyKeyInputController: IMKInputController {
     public func handleConfigReloadNotification() {
         guard let s = session else { return }
         s.runtime.checkConfigStampsNow(signaled: true)
+        if let app = appDelegate, s.isComposing || s.isCandidateVisible {
+            let snap = s.snapshotState()
+            let appearance = s.runtime.appearanceSettings
+            var anchorRect = resolveCaretRect(client: currentClient)
+            if appearance.useFloatingInputBuffer && !snap.composingText.isEmpty {
+                anchorRect = app.floatingInputBuffer.update(snapshot: snap, appearance: appearance, caretRect: anchorRect)
+            } else {
+                app.floatingInputBuffer.hide()
+            }
+            if snap.candidateVisible && !snap.candidates.isEmpty {
+                app.candidatePanel.update(snapshot: snap, appearance: appearance, caretRect: anchorRect)
+            }
+        }
         refreshFloatingBar()
     }
 

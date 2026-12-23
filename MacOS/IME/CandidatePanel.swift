@@ -16,16 +16,20 @@ private final class CandidateContentView: NSView {
 
     override var isFlipped: Bool { true }
 
+    var candidateFontPointSize: CGFloat {
+        CGFloat(max(11, min(32, appearanceSettings.candidateFontSize)))
+    }
+
     private var candidateFont: NSFont {
-        NSFont.systemFont(ofSize: CGFloat(max(11, min(32, appearanceSettings.candidateFontSize))), weight: .regular)
+        NSFont.systemFont(ofSize: candidateFontPointSize, weight: .regular)
     }
 
     private var keyFont: NSFont {
-        NSFont.monospacedDigitSystemFont(ofSize: CGFloat(max(10, min(26, appearanceSettings.candidateFontSize - 2))), weight: .semibold)
+        NSFont.monospacedDigitSystemFont(ofSize: CGFloat(max(10, min(28, appearanceSettings.candidateFontSize - 2))), weight: .semibold)
     }
 
     private var headerFont: NSFont {
-        NSFont.systemFont(ofSize: CGFloat(max(11, min(22, appearanceSettings.candidateFontSize - 1))), weight: .medium)
+        NSFont.systemFont(ofSize: CGFloat(max(11, min(28, appearanceSettings.candidateFontSize - 1))), weight: .medium)
     }
 
     fileprivate func labelForIndex(_ idx: Int) -> String {
@@ -216,6 +220,8 @@ public final class KeyKeyCandidatePanelController {
     private var contentView: CandidateContentView?
     internal var hostPanel: NSPanel? { panel }
     public var isVisible: Bool { panel?.isVisible ?? false }
+    public var currentFrame: NSRect { panel?.frame ?? .zero }
+    public var currentCandidateFontPointSize: CGFloat { contentView?.candidateFontPointSize ?? 14 }
     public var currentCandidates: [String] { contentView?.snapshot.candidates ?? [] }
     public var currentDisplayedKeyLabels: [String] {
         guard isVisible, let view = contentView, view.snapshot.candidateVisible else { return [] }

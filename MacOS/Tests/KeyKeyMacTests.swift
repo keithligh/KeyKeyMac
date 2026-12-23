@@ -1786,7 +1786,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1037", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1037 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1038", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1038 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2861,6 +2861,77 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
             }
             expect(prefsStore.horizontalCandidatePanel && prefsStore.candidateFontSize != 14 && prefsStore.isDirty,
                    "S14: Appearance segmented orientation & font stepper update cleanly via deferred bindings (horiz=\(prefsStore.horizontalCandidatePanel), size=\(prefsStore.candidateFontSize), dirty=\(prefsStore.isDirty))")
+            let prefsExtraSrc = (try? String(contentsOf: repoRoot.appendingPathComponent("MacOS/Preferences/PreferencesTabsExtra.swift"), encoding: .utf8)) ?? ""
+            expect(PreferencesStore.candidateFontSizeRange == 11...32
+                   && prefsExtraSrc.contains("in: PreferencesStore.candidateFontSizeRange")
+                   && prefsExtraSrc.contains("Apply Now"),
+                   "S14: Appearance font stepper uses canonical 11...32 pt range SSOT and Live Typing Sandbox includes Apply Now bar")
+
+            // Issue KeyKeyWin#29 end-to-end regression: 11...32 pt PreferencesStore -> KeyKeyRuntime -> CandidatePanel & KeyboardFormShouldFollowCursor migration
+            do {
+                let appFontDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("kk_s14_appearance_\(UUID().uuidString)")
+                try? FileManager.default.createDirectory(atPath: appFontDir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(atPath: appFontDir) }
+
+                let fontStore = PreferencesStore(userDir: appFontDir, dataDir: dataDir)
+                let fontRt = KeyKeyRuntime(dataDir: dataDir, userDir: appFontDir)
+                let candCtrl = KeyKeyCandidatePanelController()
+                var sampleSnap = KeyKeyStepSnapshot()
+                sampleSnap.candidateVisible = true
+                sampleSnap.candidates = ["竹", "丿"]
+                sampleSnap.selectionKeys = [" ", "1"]
+                sampleSnap.highlightedCandidateIndex = 0
+                sampleSnap.candidateInControl = true
+
+                var allFontPtsOK = true
+                var panelHeights: [Int: CGFloat] = [:]
+                for pt in [11, 14, 24, 28, 29, 30, 31, 32] {
+                    fontStore.horizontalCandidatePanel = false
+                    fontStore.candidateFontSize = pt
+                    fontStore.markDirty()
+                    let saved = fontStore.saveAll()
+                    _ = fontRt.checkConfigStampsNow(signaled: true)
+                    let rtPt = fontRt.appearanceSettings.candidateFontSize
+                    candCtrl.update(
+                        snapshot: sampleSnap,
+                        appearance: fontRt.appearanceSettings,
+                        caretRect: NSRect(x: 200, y: 300, width: 2, height: 18)
+                    )
+                    if !saved || rtPt != pt || candCtrl.currentCandidateFontPointSize != CGFloat(pt) {
+                        allFontPtsOK = false
+                    }
+                    panelHeights[pt] = candCtrl.currentFrame.height
+                }
+                candCtrl.hide()
+                let monotonicHeights = (panelHeights[32] ?? 0) > (panelHeights[28] ?? 0)
+                    && (panelHeights[28] ?? 0) > (panelHeights[24] ?? 0)
+                    && (panelHeights[24] ?? 0) > (panelHeights[14] ?? 0)
+                    && (panelHeights[14] ?? 0) > (panelHeights[11] ?? 0)
+                expect(allFontPtsOK && monotonicHeights,
+                       "S14: CandidateListFontSize 11...32 pt persists through PreferencesStore -> KeyKeyRuntime -> CandidatePanel without resetting 29..32 to 14 (h11=\(panelHeights[11] ?? 0), h14=\(panelHeights[14] ?? 0), h24=\(panelHeights[24] ?? 0), h28=\(panelHeights[28] ?? 0), h32=\(panelHeights[32] ?? 0))")
+
+                // Legacy ShouldKeyboardFollowCursor -> canonical KeyboardFormShouldFollowCursor migration
+                let generalPath = KeyKeyPlistStore.pathForModule(userDir: appFontDir)
+                let legacyDoc = KeyKeyPlistStore.load(path: generalPath)
+                legacyDoc.removeKey("KeyboardFormShouldFollowCursor")
+                legacyDoc.setBool("ShouldKeyboardFollowCursor", false)
+                try? KeyKeyPlistStore.saveAtomic(path: generalPath, doc: legacyDoc)
+                _ = fontRt.checkConfigStampsNow(signaled: true)
+                let rtReadsLegacyFalse = !fontRt.appearanceSettings.keyboardFollowCursor
+                fontStore.loadAll()
+                let storeReadsLegacyFalse = !fontStore.keyboardFollowCursor
+                fontStore.markDirty()
+                let migratedSaved = fontStore.saveAll()
+                let migratedDoc = KeyKeyPlistStore.load(path: generalPath)
+                _ = fontRt.checkConfigStampsNow(signaled: true)
+                let migratedClean = migratedSaved
+                    && migratedDoc.hasKey("KeyboardFormShouldFollowCursor")
+                    && !migratedDoc.getBool("KeyboardFormShouldFollowCursor", defaultValue: true)
+                    && !migratedDoc.hasKey("ShouldKeyboardFollowCursor")
+                    && !fontRt.appearanceSettings.keyboardFollowCursor
+                expect(rtReadsLegacyFalse && storeReadsLegacyFalse && migratedClean,
+                       "S14: Legacy ShouldKeyboardFollowCursor=false is honored by EngineRust and migrated to canonical KeyboardFormShouldFollowCursor on save (rtLegacy=\(rtReadsLegacyFalse), storeLegacy=\(storeReadsLegacyFalse), migrated=\(migratedClean))")
+            }
 
             // Snippets tab: value-type KeyKeyCannedCategory mutations fire objectWillChange even when isDirty is already true
             prefsStore.selectTab(.snippets)

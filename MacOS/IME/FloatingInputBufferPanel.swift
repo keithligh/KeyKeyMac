@@ -72,7 +72,7 @@ public final class KeyKeyFloatingInputBufferController {
         }
         ensurePanel()
         guard let panel = panel, let v = view else { return caretRect }
-        let fontSize = CGFloat(max(13, min(28, appearance.candidateFontSize)))
+        let fontSize = CGFloat(max(13, min(32, appearance.candidateFontSize)))
         let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         let sz = (snapshot.composingText as NSString).size(withAttributes: [.font: font])
         let panelSize = NSSize(width: max(60, ceil(sz.width) + 24), height: max(30, ceil(sz.height) + 12))
