@@ -776,7 +776,8 @@ private final class ScreenshotRenderer {
         let botLabelSz = (botLabel as NSString).size(withAttributes: midAttrs)
         (botLabel as NSString).draw(at: NSPoint(x: (cardW - botLabelSz.width) * 0.5, y: div2Y + 18), withAttributes: midAttrs)
 
-        let stripW: CGFloat = 860
+        let badges = ["粵", "鬆", "耶", "速", "倉", "筆", "拼", "注", "A", "全", "簡"]
+        let stripW: CGFloat = min(cardW - 80, max(860, 28 + 48 + 78 + 24 + CGFloat(badges.count) * 26 + 40 + CGFloat(badges.count) * 36 + 28))
         let stripH: CGFloat = 72
         let stripX: CGFloat = (cardW - stripW) * 0.5
         let stripY: CGFloat = div2Y + 46
@@ -784,7 +785,6 @@ private final class ScreenshotRenderer {
         let menuTemplatePDF = URL(fileURLWithPath: resourcesDir).appendingPathComponent("KeyKeyMenuTemplate.pdf")
         let rawTemplate = NSImage(contentsOf: menuTemplatePDF)
         let appEmblem = KeyKeyIconRenderer.renderAppEmblem(size: 32)
-        let badges = ["粵", "鬆", "耶", "速", "倉", "筆", "注", "A", "全", "簡"]
 
         // Container with shadow
         let containerRect = NSRect(x: stripX, y: stripY, width: stripW, height: stripH * 2)

@@ -291,6 +291,7 @@ struct PhrasesTabView: View {
                             st.autoFillReadingsForNewPhrase()
                         }) {
                             Text(store.t("粵語 (\(store.cantoScheme))", "粤语 (\(store.cantoScheme))", "Cantonese (\(store.cantoScheme))")).tag("Cantonese")
+                            Text(store.t("漢語拼音", "汉语拼音", "Hanyu Pinyin")).tag("Pinyin")
                             Text(store.t("注音", "注音", "Phonetic")).tag("Phonetic")
                         }
                         .frame(width: 240)
@@ -358,7 +359,7 @@ struct PhrasesTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("\(store.t("編輯詞彙讀音：", "编辑词汇读音：", "Edit Phrase Reading:")) \(row.phrase)")
                     .font(.headline)
-                TextField(store.t("讀音（保留 粵: / 粵調: / 粵耶: 或注音）", "读音（保留 粵: / 粵调: / 粵耶: 或注音）", "Reading (e.g. 粵: / 粵調: / 粵耶: or Bopomofo)"), text: store.textFieldBinding(\.editReadingDraft, marksDirty: false))
+                TextField(store.t("讀音（保留 粵: / 粵調: / 粵耶: / 拼: 或注音）", "读音（保留 粵: / 粵调: / 粵耶: / 拼: 或注音）", "Reading (e.g. 粵: / 粵調: / 粵耶: / 拼: or Bopomofo)"), text: store.textFieldBinding(\.editReadingDraft, marksDirty: false))
                     .frame(width: 340)
                 HStack {
                     Spacer()
@@ -636,9 +637,9 @@ struct AboutTabView: View {
                 GroupBox(store.t("開源授權與第三方語料鳴謝 (MIT License)", "开源授权与第三方语料鸣谢 (MIT License)", "Open-Source License & Third-Party Corpus Notices")) {
                     HStack {
                         Text(store.t(
-                            "包含 OpenVanilla、McBopomofo、OpenFormosa、YuetYam、Rime Cantonese、OpenCC、NewYale 及鬆馳耶魯 (RelaxHK，Keith Li 基於耶魯個人修訂的 .cin) 授權聲明。",
-                            "包含 OpenVanilla、McBopomofo、OpenFormosa、YuetYam、Rime Cantonese、OpenCC、NewYale 及松驰耶鲁 (RelaxHK，Keith Li 基于耶鲁个人修订的 .cin) 授权声明。",
-                            "Includes mandatory attributions for OpenVanilla, McBopomofo, OpenFormosa, YuetYam, Rime Cantonese, OpenCC, NewYale, and RelaxHK (Keith Li's personal Yale-derived Cantonese .cin)."
+                            "包含 OpenVanilla、McBopomofo、OpenFormosa、YuetYam、Rime Cantonese、OpenCC、Unicode Unihan、NewYale 及鬆馳耶魯 (RelaxHK，Keith Li 基於耶魯個人修訂的 .cin) 授權聲明。",
+                            "包含 OpenVanilla、McBopomofo、OpenFormosa、YuetYam、Rime Cantonese、OpenCC、Unicode Unihan、NewYale 及松驰耶鲁 (RelaxHK，Keith Li 基于耶鲁个人修订的 .cin) 授权声明。",
+                            "Includes mandatory attributions for OpenVanilla, McBopomofo, OpenFormosa, YuetYam, Rime Cantonese, OpenCC, Unicode Unihan, NewYale, and RelaxHK (Keith Li's personal Yale-derived Cantonese .cin)."
                         ))
                         .font(.caption)
                         .foregroundColor(.secondary)

@@ -383,6 +383,7 @@ public final class KeyKeyInputController: IMKInputController {
         guard let s = session, let app = appDelegate else { return }
         syncStateToIdleSession()
         let state = KeyKeyFloatingBarState(
+            imId: s.runtime.primaryInputMethod(),
             imName: s.runtime.primaryInputMethodLocalizedName(),
             isAlphanumeric: s.isAlphanumericMode(),
             isFullWidth: s.isFullWidthMode,
@@ -407,6 +408,9 @@ public final class KeyKeyInputController: IMKInputController {
             item.target = self
             item.representedObject = im.identifier
             item.state = (im.identifier == primary) ? .on : .off
+            if #available(macOS 14.0, *) {
+                item.badge = NSMenuItemBadge(string: KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName))
+            }
             m.addItem(item)
         }
 

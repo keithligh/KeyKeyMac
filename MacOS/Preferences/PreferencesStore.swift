@@ -73,7 +73,15 @@ public final class PreferencesStore: ObservableObject {
     @Published public var cantoShiftUppercase: Bool = true
     @Published public var cantoMoveCursor: Bool = true
 
-    // Tab 3: Phonetic (SmartMandarin & TraditionalMandarin)
+    // Tab 3: Pinyin / Phonetic (HanyuPinyin, SmartMandarin & TraditionalMandarin)
+    @Published public var pinyinSelKeys: String = "123456789"
+    @Published public var pinyinNumericTones: Bool = false
+    @Published public var pinyinDynamicFreq: Bool = true
+    @Published public var pinyinPunctStyle: String = ""
+    @Published public var pinyinCharSet: String = ""
+    @Published public var pinyinEscClears: Bool = true
+    @Published public var pinyinShiftUppercase: Bool = true
+
     @Published public var smartBpmfLayout: String = "Standard"
     @Published public var tradBpmfLayout: String = "Standard"
     @Published public var smartSelKeys: String = "123456789"
@@ -171,6 +179,7 @@ public final class PreferencesStore: ObservableObject {
     // Backing PlistDocuments (preserving unknown / custom keys cleanly)
     private var generalDoc = KeyKeyPlistDocument()
     private var cantoneseDoc = KeyKeyPlistDocument()
+    private var pinyinDoc = KeyKeyPlistDocument()
     private var smartDoc = KeyKeyPlistDocument()
     private var tradDoc = KeyKeyPlistDocument()
     private var genericDocs: [String: KeyKeyPlistDocument] = [:]
@@ -317,6 +326,7 @@ public final class PreferencesStore: ObservableObject {
 
         generalDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir))
         cantoneseDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartCantonese"))
+        pinyinDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "HanyuPinyin"))
         smartDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartMandarin"))
         tradDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "TraditionalMandarin"))
 
@@ -348,7 +358,8 @@ public final class PreferencesStore: ObservableObject {
                 enabled: !suppressed.contains(m.moduleId.lowercased())
             ))
         }
-        rows.append(PreferencesModuleRow(id: "SmartMandarin", displayName: t("智慧注音", "智慧注音", "Smart Phonetic"), enabled: !suppressed.contains("smartmandarin")))
+        rows.append(PreferencesModuleRow(id: "HanyuPinyin", displayName: t("漢語拼音", "汉语拼音", "Hanyu Pinyin"), enabled: !suppressed.contains("hanyupinyin")))
+        rows.append(PreferencesModuleRow(id: "SmartMandarin", displayName: t("好打注音", "好打注音", "Smart Phonetic"), enabled: !suppressed.contains("smartmandarin")))
         rows.append(PreferencesModuleRow(id: "TraditionalMandarin", displayName: t("傳統注音", "传统注音", "Traditional Phonetic"), enabled: !suppressed.contains("traditionalmandarin")))
         for m in allGen where !m.isBuiltIn {
             rows.append(PreferencesModuleRow(
@@ -408,7 +419,17 @@ public final class PreferencesStore: ObservableObject {
         cantoShiftUppercase = cantoneseDoc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true)
         cantoMoveCursor = cantoneseDoc.getBool("MoveCursorAfterSelection", defaultValue: true)
 
-        // Phonetic
+        // Pinyin / Phonetic
+        pinyinSelKeys = pinyinDoc.getString("CandidateSelectionKeys", defaultValue: "123456789")
+        pinyinNumericTones = pinyinDoc.getBool("AllowNumericToneInput", defaultValue: false)
+        pinyinDynamicFreq = pinyinDoc.getBool("UseDynamicFrequency", defaultValue: true)
+        pinyinPunctStyle = pinyinDoc.getString("UseOverrideTable", defaultValue: "")
+        pinyinCharSet = KeyKeyLocalization.normalizeCharacterSetEncoding(
+            pinyinDoc.getString("UseCharactersSupportedByEncoding", defaultValue: "")
+        )
+        pinyinEscClears = pinyinDoc.getBool("ClearComposingTextWithEsc", defaultValue: true)
+        pinyinShiftUppercase = pinyinDoc.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true)
+
         smartBpmfLayout = smartDoc.getString("KeyboardLayout", defaultValue: "Standard")
         tradBpmfLayout = tradDoc.getString("KeyboardLayout", defaultValue: "Standard")
         smartSelKeys = smartDoc.getString("CandidateSelectionKeys", defaultValue: "123456789")
@@ -756,7 +777,18 @@ public final class PreferencesStore: ObservableObject {
         cantoneseDoc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", cantoShiftUppercase)
         cantoneseDoc.setBool("MoveCursorAfterSelection", cantoMoveCursor)
 
-        // SmartMandarin & TraditionalMandarin
+        // HanyuPinyin, SmartMandarin & TraditionalMandarin
+        let trimmedPinyinSel = pinyinSelKeys.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPinyinSel = trimmedPinyinSel.count >= 4 ? trimmedPinyinSel : "123456789"
+        pinyinSelKeys = cleanPinyinSel
+        pinyinDoc.setString("CandidateSelectionKeys", cleanPinyinSel)
+        pinyinDoc.setBool("AllowNumericToneInput", pinyinNumericTones)
+        pinyinDoc.setBool("UseDynamicFrequency", pinyinDynamicFreq)
+        pinyinDoc.setString("UseOverrideTable", pinyinPunctStyle)
+        pinyinDoc.setString("UseCharactersSupportedByEncoding", KeyKeyLocalization.normalizeCharacterSetEncoding(pinyinCharSet))
+        pinyinDoc.setBool("ClearComposingTextWithEsc", pinyinEscClears)
+        pinyinDoc.setBool("ShiftKeyAlwaysCommitUppercaseCharacters", pinyinShiftUppercase)
+
         smartDoc.setString("KeyboardLayout", smartBpmfLayout)
         smartDoc.setString("CandidateSelectionKeys", smartSelKeys)
         smartDoc.setString("ComposingTextBufferSize", "\(smartBufferSize)")
@@ -771,6 +803,7 @@ public final class PreferencesStore: ObservableObject {
         do {
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir), doc: generalDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartCantonese"), doc: cantoneseDoc)
+            try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "HanyuPinyin"), doc: pinyinDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartMandarin"), doc: smartDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "TraditionalMandarin"), doc: tradDoc)
 
@@ -929,8 +962,23 @@ public final class PreferencesStore: ObservableObject {
         var parts: [String] = []
         for ch in text {
             let s = String(ch)
-            let queryKey = (phraseReadingMode == "Cantonese") ? "@CANTO_SCHEME:\(cantoScheme):\(s)" : s
-            let readings = KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: systemLexiconPath, character: queryKey)
+            let readings: [String]
+            if phraseReadingMode == "Cantonese" {
+                let schemeReadings = KeyKeyPhraseBridge.getReadingsForChar(
+                    sysLexiconPath: systemLexiconPath,
+                    character: "@CANTO_SCHEME:\(cantoScheme):\(s)"
+                )
+                readings = schemeReadings.isEmpty
+                    ? KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: systemLexiconPath, character: "@CANTO:\(s)")
+                    : schemeReadings
+            } else if phraseReadingMode == "Pinyin" {
+                readings = KeyKeyPhraseBridge.getReadingsForChar(
+                    sysLexiconPath: systemLexiconPath,
+                    character: "@PINYIN:\(s)"
+                )
+            } else {
+                readings = KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: systemLexiconPath, character: s)
+            }
             if let first = readings.first, !first.isEmpty {
                 parts.append(first)
             }
@@ -952,19 +1000,24 @@ public final class PreferencesStore: ObservableObject {
             return
         }
 
+        let hasExplicitPrefix = rawReading.contains(":") || rawReading.contains("：")
+        let tokens = rawReading.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "，" }).map(String.init)
         let finalReading: String
         if phraseReadingMode == "Cantonese" {
-            if rawReading.hasPrefix("粵:") || rawReading.hasPrefix("粵調:") || rawReading.hasPrefix("粵耶:") ||
-                rawReading.contains(":") {
+            if hasExplicitPrefix {
                 finalReading = rawReading
             } else {
                 let schemePrefix = cantoScheme.lowercased()
-                let tokens = rawReading.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
                 finalReading = "\(schemePrefix):\(tokens.joined(separator: ","))"
             }
+        } else if phraseReadingMode == "Pinyin" {
+            if hasExplicitPrefix {
+                finalReading = rawReading
+            } else {
+                finalReading = "pinyin:\(tokens.joined(separator: ","))"
+            }
         } else {
-            let tokens = rawReading.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
-            finalReading = tokens.joined(separator: ",")
+            finalReading = hasExplicitPrefix ? rawReading : tokens.joined(separator: ",")
         }
 
         if KeyKeyPhraseBridge.addOrUpdate(dbPath: userPhraseDbPath, phrase: p, reading: finalReading) {
@@ -997,9 +1050,17 @@ public final class PreferencesStore: ObservableObject {
             return false
         }
         let candidateReading: String
-        if !trimmed.contains(":") && oldRow.reading.hasPrefix("粵") {
-            let tokens = trimmed.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
-            candidateReading = "\(cantoScheme.lowercased()):\(tokens.joined(separator: ","))"
+        if !trimmed.contains(":") && !trimmed.contains("：") {
+            let tokens = trimmed.split(whereSeparator: { $0.isWhitespace || $0 == "," || $0 == "，" }).map(String.init)
+            if oldRow.reading.hasPrefix("拼調:") {
+                candidateReading = "拼調:\(tokens.joined(separator: ","))"
+            } else if oldRow.reading.hasPrefix("拼:") {
+                candidateReading = "pinyin:\(tokens.joined(separator: ","))"
+            } else if oldRow.reading.hasPrefix("粵") {
+                candidateReading = "\(cantoScheme.lowercased()):\(tokens.joined(separator: ","))"
+            } else {
+                candidateReading = trimmed
+            }
         } else {
             candidateReading = trimmed
         }

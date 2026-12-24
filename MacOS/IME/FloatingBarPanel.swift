@@ -3,11 +3,32 @@ import AppKit
 // MARK: - Draggable Floating Status Bar Panel
 
 public struct KeyKeyFloatingBarState {
+    public var imId: String
     public var imName: String
     public var isAlphanumeric: Bool
     public var isFullWidth: Bool
     public var isSimplified: Bool
     public var appearance: KeyKeyAppearanceSettings
+
+    public init(
+        imId: String = "",
+        imName: String,
+        isAlphanumeric: Bool,
+        isFullWidth: Bool,
+        isSimplified: Bool,
+        appearance: KeyKeyAppearanceSettings
+    ) {
+        self.imId = imId
+        self.imName = imName
+        self.isAlphanumeric = isAlphanumeric
+        self.isFullWidth = isFullWidth
+        self.isSimplified = isSimplified
+        self.appearance = appearance
+    }
+
+    public var badge: String {
+        return KeyKeyLocalization.inputMethodBadge(identifier: imId, localizedName: imName)
+    }
 }
 
 private final class FloatingBarView: NSView {
@@ -52,10 +73,11 @@ private final class FloatingBarView: NSView {
         // Emblem
         x += 22 + 6
 
-        // IM name pill
+        // IM name / mini badge pill
         let imFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let imText = st.appearance.floatingBarMiniMode ? String(st.imName.prefix(2)) : st.imName
-        let imW = max(36, ceil((imText as NSString).size(withAttributes: [.font: imFont]).width) + 14)
+        let imText = st.appearance.floatingBarMiniMode ? st.badge : st.imName
+        let minPillW: CGFloat = st.appearance.floatingBarMiniMode ? 26 : 36
+        let imW = max(minPillW, ceil((imText as NSString).size(withAttributes: [.font: imFont]).width) + 14)
         imRect = NSRect(x: x, y: pillY, width: imW, height: pillH)
         x += imW + 4
 
@@ -153,7 +175,7 @@ private final class FloatingBarView: NSView {
 
         emblemImage.draw(in: NSRect(x: 8, y: 6, width: 20, height: 20))
 
-        let imLabel = st.appearance.floatingBarMiniMode ? String(st.imName.prefix(2)) : st.imName
+        let imLabel = st.appearance.floatingBarMiniMode ? st.badge : st.imName
         drawPill(imRect, text: imLabel, active: false)
         if alphaRect.width > 0 {
             drawPill(alphaRect, text: st.isAlphanumeric ? "英" : "中", active: !st.isAlphanumeric)
@@ -198,6 +220,7 @@ public final class KeyKeyFloatingBarController {
     public var panelCollectionBehavior: NSWindow.CollectionBehavior { panel?.collectionBehavior ?? [] }
     public var panelLevel: NSWindow.Level { panel?.level ?? .normal }
     public var hasVisibleWidthPill: Bool { view?.hasVisibleWidthPill ?? false }
+    public var currentImBadge: String { view?.state?.badge ?? "" }
     internal var hostPanel: NSPanel? { panel }
 
     public init() {}

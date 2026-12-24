@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.32"
+    public static let appVersion = "1.0.34"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.32):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.34):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -99,10 +99,43 @@ public enum KeyKeyLocalization {
     public static func reverseLookupOneKeyHelperNote(lang: String) -> String {
         return t(
             lang,
-            zhHK: "註：「反查」於送出中文字後自動顯示字根／讀音提示；「一點通」按 ` 後可輸入 c倉頡／速成碼（支援 * / ? 萬用字元）、y粵拼／耶魯、b注音、u萬國碼或 =算式。",
-            zhCN: "注：“反查”于送出中文字后自动显示字根／读音提示；“一点通”按 ` 后可输入 c仓颉／速成码（支持 * / ? 通配符）、y粤拼／耶鲁、b注音、u万国码或 =算式。",
-            en: "Tip: Reverse Lookup shows code/reading tooltips after committing; OneKey (`) supports c<Cangjie/Quick, * ? wildcards>, y<Jyutping/Yale>, b<Bopomofo>, u<Unicode>, and =<math>."
+            zhHK: "註：「反查」於送出中文字後自動顯示字根／讀音提示；「一點通」按 ` 後可輸入 c倉頡／速成碼（支援 * / ? 萬用字元）、y粵拼／耶魯、p漢語拼音、b注音、u萬國碼或 =算式。",
+            zhCN: "注：“反查”于送出中文字后自动显示字根／读音提示；“一点通”按 ` 后可输入 c仓颉／速成码（支持 * / ? 通配符）、y粤拼／耶鲁、p汉语拼音、b注音、u万国码或 =算式。",
+            en: "Tip: Reverse Lookup shows code/reading tooltips after committing; OneKey (`) supports c<Cangjie/Quick, * ? wildcards>, y<Jyutping/Yale>, p<Pinyin>, b<Bopomofo>, u<Unicode>, and =<math>."
         )
+    }
+
+    /// Canonical single-character status badge for each input method (1:1 with KeyKeyWin v1.0.34).
+    public static func inputMethodBadge(identifier: String, localizedName: String = "") -> String {
+        let id = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        if id == "SmartCantonese" { return "粵" }
+        if id == "Generic-Relaxhk-cin" { return "鬆" }
+        if id == "Generic-NewYale-cin" { return "耶" }
+        if id.localizedCaseInsensitiveContains("simplex") { return "速" }
+        if id.localizedCaseInsensitiveContains("stroke5") { return "筆" }
+        if id == "HanyuPinyin" { return "拼" }
+        if id.localizedCaseInsensitiveContains("cj") { return "倉" }
+        if id.localizedCaseInsensitiveContains("Mandarin") { return "注" }
+
+        if id.isEmpty {
+            let name = localizedName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name == "智慧粵語" || name == "智慧粤语" || name == "Smart Cantonese" { return "粵" }
+            if name.contains("鬆馳") || name.contains("松驰") || name.localizedCaseInsensitiveContains("RelaxHK") { return "鬆" }
+            if name.contains("新耶魯") || name.contains("新耶鲁") || name.localizedCaseInsensitiveContains("NewYale") { return "耶" }
+            if name.contains("速成") || name.localizedCaseInsensitiveContains("Quick") { return "速" }
+            if name.contains("五筆畫") || name.contains("五笔画") || name.localizedCaseInsensitiveContains("5-Stroke") { return "筆" }
+            if name == "漢語拼音" || name == "汉语拼音" || name.localizedCaseInsensitiveContains("Hanyu Pinyin") { return "拼" }
+            if name.contains("倉頡") || name.contains("仓颉") || name.localizedCaseInsensitiveContains("Cangjie") { return "倉" }
+            if name.contains("注音") || name.localizedCaseInsensitiveContains("Phonetic") { return "注" }
+        }
+
+        for scalar in localizedName.unicodeScalars {
+            let v = scalar.value
+            if (v >= 0x3400 && v <= 0x9FFF) || (v >= 0xF900 && v <= 0xFAFF) {
+                return String(scalar)
+            }
+        }
+        return "泛"
     }
 
     public static func genericShiftUppercaseLabel(lang: String) -> String {
@@ -133,6 +166,9 @@ public enum KeyKeyLocalization {
     }
 
     public static func defaultPhraseReadingMode(forPrimaryInputMethod primary: String) -> String {
+        if primary == "HanyuPinyin" {
+            return "Pinyin"
+        }
         if primary == "SmartMandarin" || primary == "TraditionalMandarin" {
             return "Phonetic"
         }
@@ -142,9 +178,9 @@ public enum KeyKeyLocalization {
     public static func phraseScopeNote(lang: String) -> String {
         return t(
             lang,
-            zhHK: "適用於「智慧粵語」及「智慧注音」整句詞庫（單字碼表如新耶魯、鬆馳耶魯、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
-            zhCN: "适用于“智慧粤语”及“智慧注音”整句词库（单字码表如新耶鲁、松驰耶鲁、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
-            en: "Applies to Smart Cantonese & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character order when dynamic frequency is enabled)."
+            zhHK: "適用於「智慧粵語」、「漢語拼音」及「好打注音」整句詞庫（單字碼表如新耶魯、鬆馳耶魯、倉頡、速成及五筆畫於開啟常用度排序時會自動記憶字序）。",
+            zhCN: "适用于“智慧粤语”、“汉语拼音”及“好打注音”整句词库（单字码表如新耶鲁、松驰耶鲁、仓颉、速成及五笔画于开启常用度排序时会自动记忆字序）。",
+            en: "Applies to Smart Cantonese, Hanyu Pinyin & Smart Phonetic phrase decoding (.cin tables such as NewYale, RelaxHK, Cangjie, Quick & 5-Stroke learn character order when dynamic frequency is enabled)."
         )
     }
 
@@ -233,7 +269,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.32):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.34):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

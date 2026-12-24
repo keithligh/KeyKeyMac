@@ -27,11 +27,11 @@ private enum LicenseLocale: String, CaseIterable {
     var intro: String {
         switch self {
         case .en:
-            return "KeyKey for macOS is clean-room open-source software distributed under the MIT License. All bundled tables and cooked linguistic lexicons strictly adhere to a permissive open-source license firewall (MIT, CC0-1.0, CC-BY-4.0, and Apache-2.0)."
+            return "KeyKey for macOS is clean-room open-source software distributed under the MIT License. All bundled tables and cooked linguistic lexicons strictly adhere to a permissive open-source license firewall (MIT, CC0-1.0, CC-BY-4.0, Apache-2.0, and Unicode-3.0)."
         case .zhHant:
-            return "KeyKey for macOS 為淨室研發之開源軟體，採用 MIT 授權條款釋出；所有內建碼表與編譯詞庫均嚴格遵循寬鬆開源語料授權防火牆（MIT、CC0-1.0、CC-BY-4.0 與 Apache-2.0）。以下為完整授權條款與第三方語料鳴謝原文："
+            return "KeyKey for macOS 為淨室研發之開源軟體，採用 MIT 授權條款釋出；所有內建碼表與編譯詞庫均嚴格遵循寬鬆開源語料授權防火牆（MIT、CC0-1.0、CC-BY-4.0、Apache-2.0 與 Unicode-3.0）。以下為完整授權條款與第三方語料鳴謝原文："
         case .zhHans:
-            return "KeyKey for macOS 为净室研发的开源软件，采用 MIT 许可协议发布；所有内置码表与编译词库均严格遵循宽松开源语料许可防火墙（MIT、CC0-1.0、CC-BY-4.0 与 Apache-2.0）。以下为完整许可条款与第三方语料鸣谢原文："
+            return "KeyKey for macOS 为净室研发的开源软件，采用 MIT 许可协议发布；所有内置码表与编译词库均严格遵循宽松开源语料许可防火墙（MIT、CC0-1.0、CC-BY-4.0、Apache-2.0 与 Unicode-3.0）。以下为完整许可条款与第三方语料鸣谢原文："
         }
     }
 

@@ -313,7 +313,7 @@ struct CantoneseTabView: View {
     }
 }
 
-// MARK: - Tab 3: Phonetic (SmartMandarin & TraditionalMandarin)
+// MARK: - Tab 3: Pinyin / Phonetic (HanyuPinyin, SmartMandarin & TraditionalMandarin)
 
 struct PhoneticTabView: View {
     @ObservedObject var store: PreferencesStore
@@ -331,9 +331,52 @@ struct PhoneticTabView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                GroupBox(store.t("鍵盤排列", "键盘排列", "Keyboard Layouts")) {
+                GroupBox(store.t("漢語拼音（普通話繁體）", "汉语拼音（普通话繁体）", "Hanyu Pinyin (Traditional)")) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker(store.t("智慧注音鍵盤：", "智慧注音键盘：", "Smart Phonetic Layout:"), selection: store.deferredBinding(\.smartBpmfLayout)) {
+                        HStack {
+                            Text(store.t("選字鍵：", "选字键：", "Selection Keys:"))
+                            TextField("123456789", text: store.textFieldBinding(\.pinyinSelKeys))
+                                .frame(width: 160)
+                        }
+
+                        PunctuationStylePicker(store: store, selection: store.deferredBinding(\.pinyinPunctStyle))
+                        CharacterSetPicker(store: store, selection: store.deferredBinding(\.pinyinCharSet))
+
+                        Toggle(
+                            store.t(
+                                "以數字鍵 1–5 輸入聲調（啟用後改以箭咀鍵＋Enter／空白鍵選字）",
+                                "以数字键 1–5 输入声调（启用后改以方向键＋Enter／空格键选字）",
+                                "Use 1–5 as tone keys (select candidates with Arrow keys + Enter/Space)"
+                            ),
+                            isOn: store.deferredBinding(\.pinyinNumericTones)
+                        )
+                        Toggle(
+                            store.t("動態詞頻調整（常用詞自動排前）", "动态词频调整（常用词自动排前）", "Dynamic Word Frequency Learning"),
+                            isOn: store.deferredBinding(\.pinyinDynamicFreq)
+                        )
+                        Toggle(
+                            store.t("按 Esc 清除組字緩衝區", "按 Esc 清除组字缓冲区", "Clear Composing Buffer with Esc"),
+                            isOn: store.deferredBinding(\.pinyinEscClears)
+                        )
+                        Toggle(
+                            KeyKeyLocalization.genericShiftUppercaseLabel(lang: store.uiLang),
+                            isOn: store.deferredBinding(\.pinyinShiftUppercase)
+                        )
+
+                        Text(store.t(
+                            "依循《漢語拼音方案》全拼輸入（ü 打 v：nv / lv / nve / lve，隔音符號 '，預設按 Tab 即時切換聲調）。",
+                            "依循《汉语拼音方案》全拼输入（ü 打 v：nv / lv / nve / lve，隔音符号 '，默认按 Tab 即时切换声调）。",
+                            "Orthodox Scheme of Hanyu Pinyin full-syllable input (type v for ü: nv / lv / nve / lve, ' syllable divider, press Tab to cycle tones)."
+                        ))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.t("注音鍵盤排列", "注音键盘排列", "Bopomofo Keyboard Layouts")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(store.t("好打注音鍵盤：", "好打注音键盘：", "Smart Phonetic Layout:"), selection: store.deferredBinding(\.smartBpmfLayout)) {
                             ForEach(layouts, id: \.0) { l in Text(l.1).tag(l.0) }
                         }
 
@@ -344,7 +387,7 @@ struct PhoneticTabView: View {
                     .padding(6)
                 }
 
-                GroupBox(store.t("選字與行為", "选字与行为", "Selection & Behavior")) {
+                GroupBox(store.t("注音選字與行為", "注音选字与行为", "Bopomofo Selection & Behavior")) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(store.t("選字鍵：", "选字键：", "Selection Keys:"))

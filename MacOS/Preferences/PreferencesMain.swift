@@ -11,7 +11,7 @@ struct PreferencesRootView: View {
         switch tab {
         case .general: return store.t("一般", "一般", "General")
         case .cantonese: return store.t("粵語", "粤语", "Cantonese")
-        case .phonetic: return store.t("注音", "注音", "Phonetic")
+        case .phonetic: return store.t("拼音／注音", "拼音／注音", "Pinyin / Phonetic")
         case .cangjie: return store.t("倉頡/速成", "仓颉/速成", "Cangjie")
         case .generic: return store.t("通用", "通用", "Generic")
         case .appearance: return store.t("外觀", "外观", "Appearance")

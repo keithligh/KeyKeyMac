@@ -461,6 +461,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
         guard let s = idleSession else { return }
         s.runtime.checkAndReloadConfigIfNeeded(force: false, signaled: false)
         let state = KeyKeyFloatingBarState(
+            imId: s.runtime.primaryInputMethod(),
             imName: s.runtime.primaryInputMethodLocalizedName(),
             isAlphanumeric: s.isAlphanumericMode(),
             isFullWidth: s.isFullWidthMode,
@@ -559,6 +560,9 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
             item.representedObject = im.identifier
             item.state = (im.identifier == primary) ? .on : .off
+            if #available(macOS 14.0, *) {
+                item.badge = NSMenuItemBadge(string: KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName))
+            }
             m.addItem(item)
         }
         m.addItem(.separator())

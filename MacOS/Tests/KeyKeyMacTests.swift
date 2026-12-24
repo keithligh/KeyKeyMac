@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.32-win11-2026", "S2: Lexicon version == 1.0.32-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.34-win11-2026", "S2: Lexicon version == 1.0.34-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -225,9 +225,10 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
         expect(KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "SmartCantonese") == "Cantonese"
                && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "Generic-cj5-hk-cin") == "Cantonese"
+               && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "HanyuPinyin") == "Pinyin"
                && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "SmartMandarin") == "Phonetic"
                && KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: "TraditionalMandarin") == "Phonetic",
-               "S3: Phrases default reading mode is Cantonese unless PrimaryInputMethod is SmartMandarin or TraditionalMandarin")
+               "S3: Phrases default reading mode maps HanyuPinyin->Pinyin, Smart/TraditionalMandarin->Phonetic, and Cantonese/Generic->Cantonese")
 
         expect(!KeyKeyLocalization.phraseScopeNote(lang: "zh-HK").isEmpty
                && !KeyKeyLocalization.phraseScopeNote(lang: "zh-CN").isEmpty
@@ -1786,7 +1787,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1041", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1041 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1042", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1042 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -2287,7 +2288,8 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     && s.contains("8b. NewYale")
                     && s.contains("9. WHATWG Encoding Standard")
                     && s.contains("10. Spoken Hong Kong Cantonese Corpora")
-                    && s.contains("11. Explicitly Excluded")
+                    && s.contains("11. Unicode Character Database")
+                    && s.contains("12. Explicitly Excluded")
                     && !s.contains("## ")
                     && !s.contains("**")
                     && !s.contains("```")
@@ -2310,7 +2312,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 }
             }
             expect(allRtfValid && zhHantHasLocalizedHeader,
-                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 11 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
+                   "S12: All 4 localized License.rtf files parse cleanly with unwrapped MIT paragraphs, all 12 Third-Party Notices sections, localized headers, and zero raw Markdown/CRLF/ASCII bars")
             expect(allRtfAdaptiveColor,
                    "S12: All 4 License.rtf files encode dynamic System textColor (\\expandedcolortbl \\cname textColor;) so Installer.app NSTextView adapts cleanly to Light Mode, Dark Mode, and Print")
         } else {
@@ -3473,6 +3475,282 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 s32.deactivate()
             }
 
+            // 13n. v1.0.34: Orthodox HK Education-Aligned Hanyu Pinyin (`HanyuPinyin`, badge `拼`)
+            //      End-to-end verification against the recooked v1.0.34 KLM lexicon, macOS FloatingBar/Menu/Localization,
+            //      Phrase Editor (@PINYIN:/pinyin:), Reverse Lookup (@PR:), One-Key `p`, and Shift raw-ASCII rescue.
+            do {
+                let v34Dir = URL(fileURLWithPath: tempUser).appendingPathComponent("V1034HanyuPinyinTest", isDirectory: true).path
+                try? fm.createDirectory(atPath: v34Dir, withIntermediateDirectories: true)
+                let v34GeneralPlist = KeyKeyPlistStore.pathForModule(userDir: v34Dir)
+                let v34PinyinPlist = KeyKeyPlistStore.pathForModule(userDir: v34Dir, moduleSuffix: "HanyuPinyin")
+
+                let rt34 = KeyKeyRuntime(dataDir: dataDir, userDir: v34Dir)
+                expect(rt34.isInitialized, "S13n: v1.0.34 runtime initialized with recooked KLM")
+
+                // (1) Product Truth & Module Ordering: SmartCantonese (NewYale) default, 11 built-in IMs,
+                //     HanyuPinyin right after Generic-stroke5-cin and ahead of SmartMandarin, Jyutping strictly last, badge == "拼"
+                let defaultIm34 = rt34.primaryInputMethod()
+                let g34 = KeyKeyPlistDocument()
+                g34.setString("UiLanguage", "zh-HK")
+                try? KeyKeyPlistStore.saveAtomic(path: v34GeneralPlist, doc: g34)
+                rt34.checkConfigStampsNow(signaled: true)
+                let avail34 = rt34.availableInputMethods()
+                let availIds34 = avail34.map { $0.identifier }
+                let idxSt5 = availIds34.firstIndex(of: "Generic-stroke5-cin") ?? -1
+                let idxPy = availIds34.firstIndex(of: "HanyuPinyin") ?? -1
+                let idxSm = availIds34.firstIndex(of: "SmartMandarin") ?? -1
+                let pyZhHK = avail34.first(where: { $0.identifier == "HanyuPinyin" })?.localizedName ?? ""
+
+                g34.setString("UiLanguage", "zh-CN")
+                try? KeyKeyPlistStore.saveAtomic(path: v34GeneralPlist, doc: g34)
+                rt34.checkConfigStampsNow(signaled: true)
+                let pyZhCN = rt34.availableInputMethods().first(where: { $0.identifier == "HanyuPinyin" })?.localizedName ?? ""
+
+                g34.setString("UiLanguage", "en")
+                try? KeyKeyPlistStore.saveAtomic(path: v34GeneralPlist, doc: g34)
+                rt34.checkConfigStampsNow(signaled: true)
+                let pyEn = rt34.availableInputMethods().first(where: { $0.identifier == "HanyuPinyin" })?.localizedName ?? ""
+
+                g34.setString("UiLanguage", "zh-HK")
+                try? KeyKeyPlistStore.saveAtomic(path: v34GeneralPlist, doc: g34)
+                rt34.checkConfigStampsNow(signaled: true)
+
+                let schemesLastIsJyutping = KeyKeyLocalization.cantoneseSchemes(lang: "zh-HK").last?.key == "Jyutping"
+                let revLastIsJyutping = KeyKeyLocalization.builtInReverseLookupOptions(lang: "zh-HK").last?.key == "ReverseLookup-Cantonese-Jyutping"
+                let badgePy = KeyKeyLocalization.inputMethodBadge(identifier: "HanyuPinyin", localizedName: "漢語拼音")
+                let fbPy = KeyKeyFloatingBarController()
+                var fbPyApp = KeyKeyAppearanceSettings()
+                fbPyApp.showFloatingBar = true
+                fbPyApp.floatingBarMiniMode = true
+                fbPy.update(state: KeyKeyFloatingBarState(
+                    imId: "HanyuPinyin",
+                    imName: "漢語拼音",
+                    isAlphanumeric: false,
+                    isFullWidth: false,
+                    isSimplified: false,
+                    appearance: fbPyApp
+                ))
+                let fbPyBadge = fbPy.currentImBadge
+                fbPy.hide()
+
+                expect(defaultIm34 == "SmartCantonese"
+                       && availIds34.count == 11
+                       && idxSt5 >= 0 && idxPy == idxSt5 + 1 && idxSm == idxPy + 1
+                       && pyZhHK == "漢語拼音" && pyZhCN == "汉语拼音" && pyEn == "Hanyu Pinyin"
+                       && schemesLastIsJyutping && revLastIsJyutping
+                       && badgePy == "拼" && fbPyBadge == "拼",
+                       "S13n(1): SmartCantonese default, 11 built-in IMs with HanyuPinyin (漢語拼音/汉语拼音/Hanyu Pinyin, badge 拼) right after 5-Stroke and ahead of SmartMandarin, Jyutping last (ids=\(availIds34), names=[\(pyZhHK),\(pyZhCN),\(pyEn)], badge=\(fbPyBadge))")
+
+                // Negative branding & README footer guardrail
+                let repoRoot34 = URL(fileURLWithPath: #filePath)
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                let checkedDirs = ["MacOS/IME", "MacOS/Preferences", "MacOS/Shared"]
+                var foundForbiddenBrand = false
+                for relDir in checkedDirs {
+                    let dirURL = repoRoot34.appendingPathComponent(relDir)
+                    if let items = try? fm.contentsOfDirectory(atPath: dirURL.path) {
+                        for name in items where name.hasSuffix(".swift") {
+                            let content = (try? String(contentsOfFile: dirURL.appendingPathComponent(name).path, encoding: .utf8)) ?? ""
+                            if content.contains("SmartPinyin") || content.contains("智慧拼音") {
+                                foundForbiddenBrand = true
+                            }
+                        }
+                    }
+                }
+                let readmeZh34 = (try? String(contentsOf: repoRoot34.appendingPathComponent("README.md"), encoding: .utf8)) ?? ""
+                let readmeEn34 = (try? String(contentsOf: repoRoot34.appendingPathComponent("README.en.md"), encoding: .utf8)) ?? ""
+                if readmeZh34.contains("SmartPinyin") || readmeZh34.contains("智慧拼音")
+                    || readmeEn34.contains("SmartPinyin") || readmeEn34.contains("智慧拼音") {
+                    foundForbiddenBrand = true
+                }
+                let noInlineNoteDisclaimer = !readmeZh34.contains("> [!NOTE]") && !readmeEn34.contains("> [!NOTE]")
+                let footerHasEDB = readmeZh34.contains("<sub>") && readmeZh34.contains("教育局（EDB）")
+                    && readmeEn34.contains("<sub>") && readmeEn34.contains("Education Bureau (EDB)")
+                expect(!foundForbiddenBrand && noInlineNoteDisclaimer && footerHasEDB,
+                       "S13n(1): Zero SmartPinyin/智慧拼音 branding, zero inline > [!NOTE] box in READMEs, and quiet <sub> footer disclaimer for HK EDB & Yahoo")
+
+                // Switch to HanyuPinyin for linguistic verification
+                expect(rt34.setPrimaryInputMethod("HanyuPinyin"), "S13n: Switch to HanyuPinyin")
+                let s34 = rt34.createSession()
+                s34.activate()
+
+                func typePy(_ str: String) -> KeyKeyStepSnapshot {
+                    var last = KeyKeyStepSnapshot()
+                    for b in str.utf8 {
+                        last = s34.handleOVKey(keyCode: UInt32(b), modifiers: 0)
+                    }
+                    return last
+                }
+
+                // (2) Orthodox Pinyin Core & Strict ü -> v / No 簡拼
+                s34.clearComposition()
+                _ = typePy("wo")
+                let woCommit = s34.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                expect(woCommit.committedText == "我",
+                       "S13n(2): HanyuPinyin 'wo' + Space -> '我' (got '\(woCommit.committedText)')")
+
+                s34.clearComposition()
+                let pinSnap = typePy("pin")
+                let pinIdx = pinSnap.candidates.firstIndex(of: "拼")
+                let pinSelect2 = s34.handleOVKey(keyCode: UInt32(UInt8(ascii: "2")), modifiers: 0)
+                expect(pinIdx == 1 && pinSelect2.committedText == "拼",
+                       "S13n(2): HanyuPinyin 'pin' + '2' -> '拼' (idx=\(String(describing: pinIdx)), got '\(pinSelect2.committedText)', cands=\(pinSnap.candidates.prefix(5)))")
+
+                s34.clearComposition()
+                let lvSnap = typePy("lv")
+                let lvHasGreen = lvSnap.allCandidates.contains("綠")
+                s34.clearComposition()
+                let luSnap = typePy("lu")
+                let luOmitsGreen = !luSnap.allCandidates.contains("綠")
+                expect(lvHasGreen && luOmitsGreen,
+                       "S13n(2): Strict ü -> v: 'lv' includes '綠' while 'lu' omits '綠' (lv=\(lvSnap.candidates.prefix(5)), lu=\(luSnap.candidates.prefix(5)))")
+
+                var jvRejected = false
+                s34.clearComposition()
+                for b in "jv".utf8 {
+                    if s34.handleOVKey(keyCode: UInt32(b), modifiers: 0).beep { jvRejected = true }
+                }
+                var nhRejected = false
+                s34.clearComposition()
+                for b in "nh".utf8 {
+                    if s34.handleOVKey(keyCode: UInt32(b), modifiers: 0).beep { nhRejected = true }
+                }
+                s34.clearComposition()
+                expect(jvRejected && nhRejected,
+                       "S13n(2): Non-standard 'jv' and 簡拼 'nh' rejected with beep (jv=\(jvRejected), nh=\(nhRejected))")
+
+                // (3) Putonghua standard readings (kTGHZ2013) & HK EDB glyphs (kHKGlyph)
+                let expectedWords: [(String, String)] = [
+                    ("laji", "垃圾"),
+                    ("xingqi", "星期"),
+                    ("qi'e", "企鵝"),
+                    ("weisheng", "衞生"),
+                    ("mianbao", "麪包"),
+                    ("limian", "裏面"),
+                    ("zhaoji", "着急"),
+                    ("zhuming", "著名"),
+                    ("luxian", "路線")
+                ]
+                var mismatchedWords: [String] = []
+                for (input, expected) in expectedWords {
+                    s34.clearComposition()
+                    let snap = typePy(input)
+                    if snap.candidates.first != expected {
+                        mismatchedWords.append("\(input): got '\(snap.candidates.first ?? "<nil>")' (all=\(snap.candidates.prefix(4))) expected '\(expected)'")
+                    }
+                }
+                s34.clearComposition()
+                expect(mismatchedWords.isEmpty,
+                       "S13n(3): Putonghua readings + HK EDB glyphs match all 9 targets (mismatches=\(mismatchedWords))")
+
+                // (4) Tab tone cycling & AllowNumericToneInput = true (xing1qi1, dao4, textbook sandhi yi2 / bu2)
+                s34.clearComposition()
+                let daoAll = typePy("dao")
+                let daoT1 = s34.handleOVKey(keyCode: UInt32(KK_KEY_TAB), modifiers: 0)
+                let daoT2 = s34.handleOVKey(keyCode: UInt32(KK_KEY_TAB), modifiers: 0)
+                let daoT3 = s34.handleOVKey(keyCode: UInt32(KK_KEY_TAB), modifiers: 0)
+                let daoT4 = s34.handleOVKey(keyCode: UInt32(KK_KEY_TAB), modifiers: 0)
+                let tabCycledCleanly = daoAll.candidates != daoT1.candidates
+                    && daoT1.allCandidates.contains("刀")
+                    && daoT3.allCandidates.contains("倒")
+                    && (daoT4.allCandidates.contains("到") || daoT4.allCandidates.contains("道"))
+                    && !daoT4.allCandidates.contains("刀")
+                    && !daoT2.composingText.isEmpty
+                s34.clearComposition()
+                expect(tabCycledCleanly,
+                       "S13n(4): Tab tone cycling on 'dao' cycles tones 1..4 cleanly (t1=\(daoT1.candidates.prefix(3)), t3=\(daoT3.candidates.prefix(3)), t4=\(daoT4.candidates.prefix(3)))")
+
+                let pyDoc34 = KeyKeyPlistDocument()
+                pyDoc34.setBool("AllowNumericToneInput", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v34PinyinPlist, doc: pyDoc34)
+                rt34.checkConfigStampsNow(signaled: true)
+
+                s34.clearComposition()
+                let xqToned = typePy("xing1qi1")
+                s34.clearComposition()
+                let dao4Snap = typePy("dao4")
+                s34.clearComposition()
+                let yi2Snap = typePy("yi2")
+                s34.clearComposition()
+                let bu2Snap = typePy("bu2")
+                s34.clearComposition()
+                expect(xqToned.candidates.first == "星期"
+                       && (dao4Snap.allCandidates.contains("到") || dao4Snap.allCandidates.contains("道"))
+                       && !dao4Snap.allCandidates.contains("刀")
+                       && yi2Snap.allCandidates.contains("一")
+                       && bu2Snap.allCandidates.contains("不"),
+                       "S13n(4): AllowNumericToneInput=true handles xing1qi1->星期, dao4 tone-4 filter, and textbook sandhi yi2->一 / bu2->不 (xq=\(xqToned.candidates.prefix(3)), dao4=\(dao4Snap.candidates.prefix(3)), yi2=\(yi2Snap.candidates.prefix(3)), bu2=\(bu2Snap.candidates.prefix(3)))")
+
+                // Reset AllowNumericToneInput back to default false
+                pyDoc34.setBool("AllowNumericToneInput", false)
+                try? KeyKeyPlistStore.saveAtomic(path: v34PinyinPlist, doc: pyDoc34)
+                rt34.checkConfigStampsNow(signaled: true)
+
+                // (5) Reverse Lookup (香港 -> xiāng · gǎng, Tone 1 preserved), One-Key `p`,
+                //     Phrase Editor (@PINYIN: / pinyin:), and Shift raw-ASCII rescue (CommitRawAsciiOnShiftToggle)
+                g34.setString("PrimaryInputMethod", "SmartCantonese")
+                g34.setArray("ActivatedAroundFilters", ["ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin"])
+                g34.setString("OneKeyTriggerKey", "`")
+                g34.setBool("IgnoreShiftAsAlphanumericModeToggleKey", false)
+                g34.setBool("CommitRawAsciiOnShiftToggle", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v34GeneralPlist, doc: g34)
+                rt34.checkConfigStampsNow(signaled: true)
+
+                s34.clearComposition()
+                _ = typePy("heunggong")
+                let hkRev = s34.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                expect(hkRev.committedText == "香港" && hkRev.toolTipText.contains("xiāng · gǎng"),
+                       "S13n(5): ReverseLookup-Mandarin-bpmf-cin-HanyuPinyin emits 'xiāng · gǎng' with Tone 1 preserved (commit='\(hkRev.committedText)', tip='\(hkRev.toolTipText)')")
+
+                // One-Key `p<pinyin>` lookup
+                s34.clearComposition()
+                let oneKeyPy = typePy("`pxiang")
+                let oneKeyHasXiang = oneKeyPy.allCandidates.contains(where: { $0.hasPrefix("香") })
+                s34.clearComposition()
+                expect(oneKeyHasXiang,
+                       "S13n(5): One-Key `pxiang surfaces '香' (cands=\(oneKeyPy.candidates.prefix(5)))")
+
+                // Phrase Editor @PINYIN: auto-fill & pinyin: write/update/decode
+                let sysLex34 = KeyKeyPlistStore.resolveSystemLexiconPath(dataDir: dataDir)
+                let pyCharReadings = KeyKeyPhraseBridge.getReadingsForChar(sysLexiconPath: sysLex34, character: "@PINYIN:港")
+                let v34DbPath = KeyKeyPlistStore.resolveUserPhraseDbPath(userDir: v34Dir)
+                let addedPyPhrase = KeyKeyPhraseBridge.addOrUpdate(dbPath: v34DbPath, phrase: "中環站", reading: "pinyin:zhong,huan,zhan")
+                let storedPyRows = KeyKeyPhraseBridge.getAll(dbPath: v34DbPath)
+                let storedPyMatch = storedPyRows.contains(where: { $0.phrase == "中環站" && $0.reading == "拼:zhong,huan,zhan" })
+
+                expect(rt34.setPrimaryInputMethod("HanyuPinyin"), "S13n(5): Switch to HanyuPinyin for custom phrase + Shift rescue")
+                s34.deactivate()
+                rt34.checkConfigStampsNow(signaled: true)
+                s34.activate()
+                s34.clearComposition()
+                let customPySnap = typePy("zhonghuanzhan")
+                s34.clearComposition()
+                expect(!pyCharReadings.isEmpty
+                       && addedPyPhrase
+                       && storedPyMatch
+                       && customPySnap.allCandidates.contains("中環站"),
+                       "S13n(5): Phrase Editor @PINYIN: returns readings (\(pyCharReadings)), pinyin: persists as '拼:zhong,huan,zhan', and HanyuPinyin surfaces custom phrase '中環站' (cands=\(customPySnap.candidates.prefix(4)))")
+
+                // Shift raw-ASCII rescue (CommitRawAsciiOnShiftToggle = true) in HanyuPinyin
+                s34.clearComposition()
+                _ = typePy("ping")
+                _ = s34.handleMacKey(
+                    MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [.shift], isFlagsChanged: true),
+                    now: 700.0
+                )
+                let pyShiftPing = s34.handleMacKey(
+                    MacKeyInput(keyCode: MacKeyTranslator.vkLeftShift, modifierFlags: [], isFlagsChanged: true),
+                    now: 700.05
+                )
+                expect(pyShiftPing.handled && pyShiftPing.committedText == "ping" && s34.isAlphanumericMode(),
+                       "S13n(5): HanyuPinyin 'ping' + bare Shift with CommitRawAsciiOnShiftToggle=true rescues 'ping' and switches to English (got '\(pyShiftPing.committedText)')")
+
+                s34.clearComposition()
+                s34.deactivate()
+            }
+
             // Restore test config
             gDocS13.setArray("ActivatedAroundFilters", [])
             try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
@@ -4117,6 +4395,81 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                        && prefsCoreSrc.contains("组字时按 Shift 送出已输入英文字母")
                        && prefsCoreSrc.contains("Shift while composing outputs typed English"),
                        "S14: v1.0.32 GeneralTabView includes exact trilingual labels for CommitRawAsciiOnShiftToggle")
+            }
+
+            // v1.0.34: Pinyin / Phonetic tab title, moduleRows order, 7-key HanyuPinyin.plist round-trip,
+            //          and PreferencesStore Phrase Editor "Pinyin" auto-fill / add / update
+            do {
+                let v34PrefsDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1034Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v34PrefsDir, withIntermediateDirectories: true)
+                let st34 = PreferencesStore(userDir: v34PrefsDir, dataDir: dataDir)
+
+                let rowIds = st34.moduleRows.map { $0.id }
+                let idxSt5 = rowIds.firstIndex(of: "Generic-stroke5-cin") ?? -1
+                let idxPy = rowIds.firstIndex(of: "HanyuPinyin") ?? -1
+                let idxSm = rowIds.firstIndex(of: "SmartMandarin") ?? -1
+                let defaultsOK = idxSt5 >= 0 && idxPy == idxSt5 + 1 && idxSm == idxPy + 1
+                    && st34.pinyinSelKeys == "123456789"
+                    && !st34.pinyinNumericTones
+                    && st34.pinyinDynamicFreq
+                    && st34.pinyinPunctStyle.isEmpty
+                    && st34.pinyinCharSet.isEmpty
+                    && st34.pinyinEscClears
+                    && st34.pinyinShiftUppercase
+
+                st34.selectTab(.phonetic)
+                st34.textFieldBinding(\.pinyinSelKeys).wrappedValue = "asdfghjkl"
+                st34.deferredBinding(\.pinyinNumericTones).wrappedValue = true
+                st34.deferredBinding(\.pinyinDynamicFreq).wrappedValue = false
+                st34.deferredBinding(\.pinyinPunctStyle).wrappedValue = "Punctuations-cj-mixedwidth-cin"
+                st34.deferredBinding(\.pinyinCharSet).wrappedValue = "BIG5-HKSCS"
+                st34.deferredBinding(\.pinyinEscClears).wrappedValue = false
+                st34.deferredBinding(\.pinyinShiftUppercase).wrappedValue = false
+                st34.deferredBinding(\.primaryInputMethod) { st, newVal in
+                    st.phraseReadingMode = KeyKeyLocalization.defaultPhraseReadingMode(forPrimaryInputMethod: newVal)
+                }.wrappedValue = "HanyuPinyin"
+                st34.flushPendingViewActions()
+                let savedPy = st34.saveAll()
+
+                let reloaded34 = PreferencesStore(userDir: v34PrefsDir, dataDir: dataDir)
+                let diskPy = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v34PrefsDir, moduleSuffix: "HanyuPinyin"))
+                let roundTripOK = savedPy
+                    && reloaded34.primaryInputMethod == "HanyuPinyin"
+                    && reloaded34.phraseReadingMode == "Pinyin"
+                    && reloaded34.pinyinSelKeys == "asdfghjkl"
+                    && reloaded34.pinyinNumericTones
+                    && !reloaded34.pinyinDynamicFreq
+                    && reloaded34.pinyinPunctStyle == "Punctuations-cj-mixedwidth-cin"
+                    && reloaded34.pinyinCharSet == "BIG5-HKSCS"
+                    && !reloaded34.pinyinEscClears
+                    && !reloaded34.pinyinShiftUppercase
+                    && diskPy.getString("CandidateSelectionKeys", defaultValue: "") == "asdfghjkl"
+                    && diskPy.getBool("AllowNumericToneInput", defaultValue: false)
+                    && !diskPy.getBool("UseDynamicFrequency", defaultValue: true)
+                    && diskPy.getString("UseOverrideTable", defaultValue: "") == "Punctuations-cj-mixedwidth-cin"
+                    && diskPy.getString("UseCharactersSupportedByEncoding", defaultValue: "") == "BIG5-HKSCS"
+                    && !diskPy.getBool("ClearComposingTextWithEsc", defaultValue: true)
+                    && !diskPy.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true)
+
+                // Phrase Editor "Pinyin" auto-fill, add, and edit via PreferencesStore
+                reloaded34.newPhraseText = "香港"
+                reloaded34.autoFillReadingsForNewPhrase()
+                let autoFilledPy = !reloaded34.newPhraseReading.isEmpty
+                reloaded34.newPhraseText = "銅鑼灣"
+                reloaded34.newPhraseReading = "tong luo wan"
+                reloaded34.addNewPhrase()
+                let addedRow = reloaded34.phrases.first(where: { $0.phrase == "銅鑼灣" })
+                let updatedOK = addedRow.map { reloaded34.updatePhrase(oldRow: $0, newReading: "tong2 luo2 wan1") } ?? false
+                let updatedRow = reloaded34.phrases.first(where: { $0.phrase == "銅鑼灣" })
+
+                expect(defaultsOK && roundTripOK
+                       && autoFilledPy
+                       && addedRow?.reading == "拼:tong,luo,wan"
+                       && updatedOK && (updatedRow?.reading.hasPrefix("拼") == true),
+                       "S14: v1.0.34 HanyuPinyin module order, 7-key HanyuPinyin.plist round-trip, and PreferencesStore Pinyin Phrase Editor (@PINYIN:/pinyin:/拼:) pass (defaults=\(defaultsOK), rt=\(roundTripOK), autoFill=\(autoFilledPy), added=\(addedRow?.reading ?? "<nil>"), updated=\(updatedRow?.reading ?? "<nil>"))")
+                expect(prefsMainSrc.contains("拼音／注音") && prefsMainSrc.contains("Pinyin / Phonetic")
+                       && prefsExtraSrc.contains(".tag(\"Pinyin\")"),
+                       "S14: v1.0.34 PreferencesMain retitles Phonetic tab to 拼音／注音 / Pinyin / Phonetic and PhrasesTabView exposes Pinyin tag")
             }
 
             offscreenWin.contentView = nil
