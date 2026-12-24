@@ -235,21 +235,29 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    public static func characterSetOptions(lang: String) -> [CharacterSetOption] {
-        return [
-            CharacterSetOption(
-                key: "BIG5-HKSCS",
-                label: t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字，預設）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字，默认）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+, Default)")
-            ),
-            CharacterSetOption(
-                key: "",
-                label: t(lang, zhHK: "全部 Unicode 字元", zhCN: "全部 Unicode 字符", en: "All Unicode Characters")
-            ),
-            CharacterSetOption(
-                key: "BIG-5",
-                label: t(lang, zhHK: "僅傳統 Big5 字集", zhCN: "仅传统 Big5 字符集", en: "Traditional Big5 Only")
-            )
-        ]
+    public static func characterSetOptions(lang: String, defaultKey: String = "BIG5-HKSCS") -> [CharacterSetOption] {
+        let hkscsOpt = CharacterSetOption(
+            key: "BIG5-HKSCS",
+            label: defaultKey == "BIG5-HKSCS"
+                ? t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字，預設）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字，默认）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+, Default)")
+                : t(lang, zhHK: "常用字集（Big5 + 香港 HKSCS，隱藏生僻字）", zhCN: "常用字符集（Big5 + 香港 HKSCS，隐藏生僻字）", en: "Big5 + Hong Kong HKSCS (Hide Rare Ext-A/B+)")
+        )
+        let allUniOpt = CharacterSetOption(
+            key: "",
+            label: defaultKey == ""
+                ? t(lang, zhHK: "全部 Unicode 字元（預設）", zhCN: "全部 Unicode 字符（默认）", en: "All Unicode Characters (Default)")
+                : t(lang, zhHK: "全部 Unicode 字元", zhCN: "全部 Unicode 字符", en: "All Unicode Characters")
+        )
+        let big5Opt = CharacterSetOption(
+            key: "BIG-5",
+            label: defaultKey == "BIG-5"
+                ? t(lang, zhHK: "僅傳統 Big5 字集（預設）", zhCN: "仅传统 Big5 字符集（默认）", en: "Traditional Big5 Only (Default)")
+                : t(lang, zhHK: "僅傳統 Big5 字集", zhCN: "仅传统 Big5 字符集", en: "Traditional Big5 Only")
+        )
+        if defaultKey == "" {
+            return [allUniOpt, hkscsOpt, big5Opt]
+        }
+        return [hkscsOpt, allUniOpt, big5Opt]
     }
 
     public static func normalizeCharacterSetEncoding(_ raw: String) -> String {

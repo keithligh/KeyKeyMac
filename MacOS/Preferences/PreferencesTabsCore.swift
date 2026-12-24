@@ -25,10 +25,11 @@ struct PunctuationStylePicker: View {
 struct CharacterSetPicker: View {
     let store: PreferencesStore
     let selection: Binding<String>
+    var defaultKey: String = "BIG5-HKSCS"
 
     var body: some View {
         let current = selection.wrappedValue
-        let presets = KeyKeyLocalization.characterSetOptions(lang: store.uiLang)
+        let presets = KeyKeyLocalization.characterSetOptions(lang: store.uiLang, defaultKey: defaultKey)
         let isCustom = !presets.contains(where: { $0.key == current })
         Picker(store.t("輸出字元集範圍：", "输出字符集范围：", "Character Set:"), selection: selection) {
             ForEach(presets, id: \.key) { opt in
@@ -340,7 +341,7 @@ struct PhoneticTabView: View {
                         }
 
                         PunctuationStylePicker(store: store, selection: store.deferredBinding(\.pinyinPunctStyle))
-                        CharacterSetPicker(store: store, selection: store.deferredBinding(\.pinyinCharSet))
+                        CharacterSetPicker(store: store, selection: store.deferredBinding(\.pinyinCharSet), defaultKey: "")
 
                         Toggle(
                             store.t(

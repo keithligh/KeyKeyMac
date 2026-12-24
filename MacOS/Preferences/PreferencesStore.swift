@@ -147,7 +147,7 @@ public final class PreferencesStore: ObservableObject {
     @Published public var phrases: [KeyKeyPhraseRow] = []
     @Published public var exclusions: [KeyKeyPhraseRow] = []
     @Published public var phraseFilter: String = ""
-    @Published public var phraseReadingMode: String = "Cantonese" // "Cantonese" | "Phonetic"
+    @Published public var phraseReadingMode: String = "Cantonese" // "Cantonese" | "Pinyin" | "Phonetic"
     @Published public var newPhraseText: String = ""
     @Published public var newPhraseReading: String = ""
     @Published public var phraseStatusMessage: String = ""

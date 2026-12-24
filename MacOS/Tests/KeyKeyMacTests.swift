@@ -250,6 +250,15 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                && KeyKeyLocalization.normalizeCharacterSetEncoding("CUSTOM-ENC") == "CUSTOM-ENC",
                "S3: v1.0.27 CharacterSet options put BIG5-HKSCS first as default (['BIG5-HKSCS', '', 'BIG-5']) and normalize presets while preserving custom values")
 
+        let pyCharSetOptsZh = KeyKeyLocalization.characterSetOptions(lang: "zh-HK", defaultKey: "")
+        let pyCharSetOptsEn = KeyKeyLocalization.characterSetOptions(lang: "en", defaultKey: "")
+        expect(pyCharSetOptsZh.map { $0.key } == ["", "BIG5-HKSCS", "BIG-5"]
+               && (pyCharSetOptsZh.first?.label.contains("預設") ?? false)
+               && !(pyCharSetOptsZh[1].label.contains("預設"))
+               && (pyCharSetOptsEn.first?.label.contains("Default") ?? false)
+               && !(pyCharSetOptsEn[1].label.contains("Default")),
+               "S3: v1.0.34 CharacterSet options with defaultKey='' place All Unicode first with Default label and omit Default from BIG5-HKSCS")
+
         expect(KeyKeyThemePalette.parseCandidateColorRGB("#10B981") == KeyKeyRGBColor(r: 16, g: 185, b: 129)
                && KeyKeyThemePalette.normalizeStoredCandidateColor("#10b981") == "#10B981"
                && KeyKeyThemePalette.parseCandidateColorRGB("#f80") == KeyKeyRGBColor(r: 255, g: 136, b: 0)
@@ -4451,25 +4460,41 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                     && !diskPy.getBool("ClearComposingTextWithEsc", defaultValue: true)
                     && !diskPy.getBool("ShiftKeyAlwaysCommitUppercaseCharacters", defaultValue: true)
 
-                // Phrase Editor "Pinyin" auto-fill, add, and edit via PreferencesStore
+                // Phrase Editor "Pinyin" auto-fill, add, and distinct untoned + toned updates via PreferencesStore
                 reloaded34.newPhraseText = "香港"
                 reloaded34.autoFillReadingsForNewPhrase()
                 let autoFilledPy = !reloaded34.newPhraseReading.isEmpty
-                reloaded34.newPhraseText = "銅鑼灣"
-                reloaded34.newPhraseReading = "tong luo wan"
+                reloaded34.newPhraseText = "重慶廈"
+                reloaded34.newPhraseReading = "zhong qing xia"
                 reloaded34.addNewPhrase()
-                let addedRow = reloaded34.phrases.first(where: { $0.phrase == "銅鑼灣" })
-                let updatedOK = addedRow.map { reloaded34.updatePhrase(oldRow: $0, newReading: "tong2 luo2 wan1") } ?? false
-                let updatedRow = reloaded34.phrases.first(where: { $0.phrase == "銅鑼灣" })
+                let initialRows = reloaded34.phrases.filter { $0.phrase == "重慶廈" }
+                let updatedUntonedOK = initialRows.first.map {
+                    reloaded34.updatePhrase(oldRow: $0, newReading: "chong qing sha")
+                } ?? false
+                let untonedRowsAfter = reloaded34.phrases.filter { $0.phrase == "重慶廈" }.map { $0.reading }
+
+                reloaded34.newPhraseText = "調音詞"
+                reloaded34.newPhraseReading = "拼調:tiao2,yin1,ci2"
+                reloaded34.addNewPhrase()
+                let initialTonedRows = reloaded34.phrases.filter { $0.phrase == "調音詞" }
+                let updatedTonedOK = initialTonedRows.first.map {
+                    reloaded34.updatePhrase(oldRow: $0, newReading: "diao4 yin1 ci2")
+                } ?? false
+                let tonedRowsAfter = reloaded34.phrases.filter { $0.phrase == "調音詞" }.map { $0.reading }
 
                 expect(defaultsOK && roundTripOK
                        && autoFilledPy
-                       && addedRow?.reading == "拼:tong,luo,wan"
-                       && updatedOK && (updatedRow?.reading.hasPrefix("拼") == true),
-                       "S14: v1.0.34 HanyuPinyin module order, 7-key HanyuPinyin.plist round-trip, and PreferencesStore Pinyin Phrase Editor (@PINYIN:/pinyin:/拼:) pass (defaults=\(defaultsOK), rt=\(roundTripOK), autoFill=\(autoFilledPy), added=\(addedRow?.reading ?? "<nil>"), updated=\(updatedRow?.reading ?? "<nil>"))")
+                       && initialRows.map { $0.reading } == ["拼:zhong,qing,xia"]
+                       && updatedUntonedOK
+                       && untonedRowsAfter == ["拼:chong,qing,sha"]
+                       && initialTonedRows.map { $0.reading } == ["拼調:tiao2,yin1,ci2"]
+                       && updatedTonedOK
+                       && tonedRowsAfter == ["拼調:diao4,yin1,ci2"],
+                       "S14: v1.0.34 HanyuPinyin module order, 7-key HanyuPinyin.plist round-trip, and PreferencesStore Pinyin Phrase Editor exact untoned/toned updates pass (defaults=\(defaultsOK), rt=\(roundTripOK), autoFill=\(autoFilledPy), untoned=\(untonedRowsAfter), toned=\(tonedRowsAfter))")
                 expect(prefsMainSrc.contains("拼音／注音") && prefsMainSrc.contains("Pinyin / Phonetic")
-                       && prefsExtraSrc.contains(".tag(\"Pinyin\")"),
-                       "S14: v1.0.34 PreferencesMain retitles Phonetic tab to 拼音／注音 / Pinyin / Phonetic and PhrasesTabView exposes Pinyin tag")
+                       && prefsExtraSrc.contains(".tag(\"Pinyin\")")
+                       && prefsCoreSrc.contains("CharacterSetPicker(store: store, selection: store.deferredBinding(\\.pinyinCharSet), defaultKey: \"\")"),
+                       "S14: v1.0.34 PreferencesMain retitles Phonetic tab to 拼音／注音 / Pinyin / Phonetic, PhrasesTabView exposes Pinyin tag, and HanyuPinyin uses defaultKey='' on CharacterSetPicker")
             }
 
             offscreenWin.contentView = nil
