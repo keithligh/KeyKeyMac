@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.36"
+    public static let appVersion = "1.0.38"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.36):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.38):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -105,7 +105,7 @@ public enum KeyKeyLocalization {
         )
     }
 
-    /// Canonical single-character status badge for each input method (1:1 with KeyKeyWin v1.0.36).
+    /// Canonical single-character status badge for each input method (1:1 with KeyKeyWin v1.0.38).
     public static func inputMethodBadge(identifier: String, localizedName: String = "") -> String {
         let id = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         if id == "SmartCantonese" { return "粵" }
@@ -288,7 +288,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.36):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.38):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

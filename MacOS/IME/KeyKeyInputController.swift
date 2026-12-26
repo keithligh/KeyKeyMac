@@ -85,6 +85,7 @@ public final class KeyKeyInputController: IMKInputController {
         if isApplyingSnapshot { return }
         currentClient = sender as AnyObject?
         guard let s = session else { return }
+        s.resetPassThroughContext()
         if s.isComposing || wasComposing {
             let residue = s.flushResidueTextAndClear()
             if !residue.isEmpty {

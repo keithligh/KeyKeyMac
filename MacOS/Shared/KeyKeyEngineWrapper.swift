@@ -482,6 +482,17 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         shiftTapPending = false
         shiftTapAccepted = false
+        if let s = rawSession {
+            kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+        }
+    }
+
+    public func resetPassThroughContext() {
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        if let s = rawSession {
+            kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+        }
     }
 
     public func isAlphanumericMode(capsLockOn: Bool? = nil) -> Bool {
@@ -501,10 +512,11 @@ public final class KeyKeySession {
         }
         shiftTapPending = false
         shiftTapAccepted = false
-        if value, let s = rawSession {
-            if kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0 {
+        if let s = rawSession {
+            if value && (kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0) {
                 kk_session_clear(s)
             }
+            kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
         }
         alphanumericMode = value
     }
@@ -603,6 +615,9 @@ public final class KeyKeySession {
                 }
             }
             kk_session_clear(s)
+        }
+        if let s = rawSession {
+            kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
         }
         alphanumericMode.toggle()
         res.handled = true
@@ -806,7 +821,12 @@ public final class KeyKeySession {
         shiftTapAccepted = false
 
         // Always pass through macOS Command shortcuts (⌘C, ⌘V, ⌘Space, etc.)
-        if cmdDown { return dismissAssociatedIfAnyLocked() ?? res }
+        if cmdDown {
+            if !testOnly {
+                kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+            }
+            return dismissAssociatedIfAnyLocked() ?? res
+        }
 
         let composingOrCand = isComposing || isCandidateVisible
 
@@ -900,16 +920,25 @@ public final class KeyKeySession {
                     return res
                 }
             }
+            if !testOnly {
+                kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+            }
             return res
         }
 
         if !composingOrCand && shouldPassThroughWhenIdle(keyCode: input.keyCode, ctrl: ctrlDown, opt: optDown, cmd: cmdDown, shift: shiftDown) {
+            if !testOnly {
+                kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+            }
             return res
         }
 
         if !composingOrCand && input.keyCode == MacKeyTranslator.vkSpace && !shiftDown && !ctrlDown && !optDown && fullWidthMode {
             res.handled = true
-            if !testOnly { res.committedText = "\u{3000}" }
+            if !testOnly {
+                kk_session_note_passthrough_key(s, UInt32(KK_KEY_SPACE), 0)
+                res.committedText = "\u{3000}"
+            }
             return res
         }
 
@@ -917,6 +946,9 @@ public final class KeyKeySession {
             input: input,
             capsLockAlphanumeric: cfg.capsLockAlphanumeric
         ) else {
+            if !testOnly {
+                kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
+            }
             return dismissAssociatedIfAnyLocked() ?? res
         }
 

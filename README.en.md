@@ -25,7 +25,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.36" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="Release v1.0.38" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-en.svg" alt="GitHub: Star This Project" height="24" /></a>
     <a href="#download-and-install"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon and Intel" height="24" /></a>
     <a href="#input-methods-and-everyday-shortcuts"><img src="docs/assets/badge-hk.svg" alt="Input Methods: Cantonese, Quick, Cangjie, Mixed, 5-Stroke, Hanyu Pinyin, Phonetic, .cin" height="24" /></a>
@@ -98,18 +98,18 @@ While KeyKeyMac remains Cantonese-first with **Smart Cantonese (`NewYale`)** unt
 
 | Package | Description |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.36.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/KeyKeyMac-1.0.36.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
-| [`KeyKeyMac-1.0.36-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/KeyKeyMac-1.0.36-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.36.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
-| [All Releases (`v1.0.36`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/SHA256SUMS.txt) (SHA-256 verification digests) |
+| **[`KeyKeyMac-1.0.38.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/KeyKeyMac-1.0.38.pkg)** | **Recommended:** Native macOS Installer package (installs to `~/Library/Input Methods/KeyKey.app` and auto-registers `KeyKey` in Input Sources) |
+| [`KeyKeyMac-1.0.38-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/KeyKeyMac-1.0.38-Universal.dmg) | Universal Disk Image bundling `KeyKeyMac-1.0.38.pkg`, `Uninstall KeyKeyMac.command`, `README`, and License Notices |
+| [All Releases (`v1.0.38`)](https://github.com/keithligh/KeyKeyMac/releases/latest) | Release notes & [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/SHA256SUMS.txt) (SHA-256 verification digests) |
 
 ### 3-Step macOS Setup
 
-1. **Download & run `KeyKeyMac-1.0.36.pkg`** (or open `KeyKeyMac-1.0.36-Universal.dmg` and double-click `KeyKeyMac-1.0.36.pkg`).
+1. **Download & run `KeyKeyMac-1.0.38.pkg`** (or open `KeyKeyMac-1.0.38-Universal.dmg` and double-click `KeyKeyMac-1.0.38.pkg`).
    > **Note on macOS Gatekeeper (Unsigned Open-Source Builds):** Community builds compiled without a paid Apple Developer ID certificate are ad-hoc signed. If macOS displays *"cannot be opened because Apple cannot check it for malicious software"* or *"cannot verify developer"*, either:
-   > - **Right-click (Control-click)** `KeyKeyMac-1.0.36.pkg` → **Open**, or click **Open Anyway** in **System Settings → Privacy & Security**, or
+   > - **Right-click (Control-click)** `KeyKeyMac-1.0.38.pkg` → **Open**, or click **Open Anyway** in **System Settings → Privacy & Security**, or
    > - Clear the browser download quarantine flag in Terminal after verifying `SHA256SUMS.txt`:
    >   ```bash
-   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.36*
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.38*
    >   ```
 2. **Complete the Installer Wizard:** Installs `KeyKey.app` into `~/Library/Input Methods/KeyKey.app` (cleaning any legacy `/Library/Input Methods/KeyKey.app`) and automatically registers **KeyKey** in your macOS Input Sources.
 3. **Switch to KeyKey:** Press **`⌃Space`** (`Control + Space`) or the **Globe (`🌐`)** key. If **KeyKey** does not appear immediately in the menu bar, add it once under **System Settings → Keyboard → Text Input → Input Sources → Edit… → `+` → Chinese, Traditional → KeyKey**, or log out and back in once.
@@ -184,7 +184,7 @@ Every screenshot below is captured directly from KeyKeyMac's production **AppKit
 | **Cangjie 3 (`倉頡三代`)** | `倉` | Classic KeyKey Cangjie 3 (`BIG5-HKSCS` default filter) matching traditional leading-candidate order with zero PUA tofu glyphs. |
 | **Quick 5 HK (`速成五代（香港）`)** | `速` | Authentic Hong Kong 5th-gen Quick with recent-frequency ranking, classic `z*` punctuation priority, HK standard glyphs, and HKSCS coverage. |
 | **Cangjie 5 HK (`倉頡五代（香港）`)** | `倉` | Hong Kong Cangjie 5 preserving HK glyph shapes (`裏`, `着`, `羣`, `啓`, `邨`, `滙`, `恒`, `麪`) and paired `<head>*<tail>` wildcards. |
-| **Mixed (`BlendedMixed`)** | `混` | Simultaneous Cangjie (Gen 3 or HK Gen 5), continuous Cantonese (following your Smart Cantonese scheme), and English-to-Cantonese/Traditional translation (`hqi → 我`, `tlw → 苖 / 銅鑼灣`, `but → 但係`, `forget → 唔記得`, `lift → 𨋢`) with source tags (`倉` / `粵` / `英譯` / `EN`) and raw-English commit on `Enter`; global English translation and custom `CustomEnglishTranslation.txt` can also be enabled across all Latin-key IMEs in **Preferences → General**. |
+| **Mixed (`BlendedMixed`)** | `混` | Simultaneous CJ3 + HK CJ5 dual-code Cangjie (configurable priority with `(+radical)` hints), continuous Cantonese (following your Smart Cantonese scheme), English-to-Cantonese/Traditional translation (`igp`/`iogp → 應`, `tlw → 苖 / 銅鑼灣`, `but → 但係`, `forget → 唔記得`, `lift → 𨋢`), and seamless URL/email/number typing with source tags (`倉` / `粵` / `英譯` / `EN`) and raw-English commit on `Enter`; global English translation and custom `CustomEnglishTranslation.txt` can also be enabled across all Latin-key IMEs in **Preferences → General**. |
 | **5-Stroke (`五筆畫`)** | `筆` | Supports standard `hspnz`, HK Cantonese `wsadz`, and macOS / G6 right-hand `jklui` (`o` = `*` wildcard) simultaneously, plus opt-in G6/T5 **`uiojkl`** (`l` = `*`) and **G6 one-handed Numpad mode** (`78945 = 一丨丿丶乛`, `6 = *`, `.` delete/unlock, `0` lock for `1–9`, `+ / -` page) at the top of **Preferences → Generic → 5-Stroke**. |
 | **Hanyu Pinyin (`漢語拼音`)** | `拼` | Orthodox Traditional Chinese Putonghua Hanyu Pinyin aligned with Hong Kong education standards (`全拼` single characters and 2–4 syllable vocabulary, strict `ü → v`, `'` divider, `kTGHZ2013` Putonghua readings + `kHKGlyph` HK forms, `Tab` tone cycling, opt-in `1–5` numeric tone-drill mode, Reverse Lookup, and User Phrase Editor support). |
 | **Smart Phonetic (`好打注音`)** | `注` | Continuous Traditional Chinese Bopomofo Viterbi engine backed by 2026 McBopomofo + OpenFormosa corpus, with `BopomofoCorrection`. |
@@ -213,7 +213,7 @@ Every screenshot below is captured directly from KeyKeyMac's production **AppKit
 
 ## Why KeyKeyMac Stands Apart
 
-| Dimension | Legacy 2009 macOS KeyKey | KeyKeyMac (`v1.0.36`, 2026) |
+| Dimension | Legacy 2009 macOS KeyKey | KeyKeyMac (`v1.0.38`, 2026) |
 | :--- | :--- | :--- |
 | **Architecture** | 32-bit Intel / obsolete Objective-C++ | **Native Universal Binary (`arm64` Apple Silicon + `x86_64` Intel)** `InputMethodKit` + zero-crate pure-Rust engine |
 | **Lexicon Memory** | Per-keystroke SQLite lookups | **`KKLM2026` (`KeyKeyLexicon.klm`, `~45.3 MiB`)** zero-copy POSIX `mmap(PROT_READ, MAP_SHARED)` with FNV-1a verification |
@@ -253,7 +253,7 @@ Every screenshot below is captured directly from KeyKeyMac's production **AppKit
 # 0. Install Apple Silicon & Intel Rust targets
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-# 1. Full Universal build + Rust unit tests (103) + Offline/Path audits + Golden KeyKeyMacTests + .pkg/.dmg packaging
+# 1. Full Universal build + Rust unit tests (107) + Offline/Path audits + Golden KeyKeyMacTests + .pkg/.dmg packaging
 ./Tools/build-macos.sh --package
 
 # 2. Optional: also install & register in ~/Library/Input Methods/KeyKey.app for local testing

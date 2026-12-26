@@ -25,7 +25,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.36" height="24" /></a>
+    <a href="https://github.com/keithligh/KeyKeyMac/releases/latest"><img src="docs/assets/badge-release.svg" alt="最新版本 v1.0.38" height="24" /></a>
     <a href="https://github.com/keithligh/KeyKeyMac"><img src="docs/assets/badge-star-zh.svg" alt="GitHub: 按 Star 支持專案" height="24" /></a>
     <a href="#下載及安裝"><img src="docs/assets/badge-platform.svg" alt="macOS 13+: Apple Silicon 與 Intel" height="24" /></a>
     <a href="#內建輸入法與常用快捷鍵"><img src="docs/assets/badge-hk.svg" alt="內建輸入法：粵、鬆、耶、速、倉、混、筆、拼、注、.cin" height="24" /></a>
@@ -98,18 +98,18 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 
 | 安裝檔案 | 說明 |
 | :--- | :--- |
-| **[`KeyKeyMac-1.0.36.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/KeyKeyMac-1.0.36.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
-| [`KeyKeyMac-1.0.36-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/KeyKeyMac-1.0.36-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.36.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
-| [所有版本（`v1.0.36`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.36/SHA256SUMS.txt)（SHA-256 校驗值） |
+| **[`KeyKeyMac-1.0.38.pkg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/KeyKeyMac-1.0.38.pkg)** | **推薦：** macOS 原生安裝程式（安裝至 `~/Library/Input Methods/KeyKey.app` 並自動註冊至 macOS 輸入來源） |
+| [`KeyKeyMac-1.0.38-Universal.dmg`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/KeyKeyMac-1.0.38-Universal.dmg) | 通用磁碟映像檔（內附 `KeyKeyMac-1.0.38.pkg`、`Uninstall KeyKeyMac.command` 解除安裝腳本與授權文件） |
+| [所有版本（`v1.0.38`）](https://github.com/keithligh/KeyKeyMac/releases/latest) | 版本更新紀錄與 [`SHA256SUMS.txt`](https://github.com/keithligh/KeyKeyMac/releases/download/v1.0.38/SHA256SUMS.txt)（SHA-256 校驗值） |
 
 ### 3 步完成 macOS 安裝
 
-1. **下載並執行 `KeyKeyMac-1.0.36.pkg`**（或開啟 `KeyKeyMac-1.0.36-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.36.pkg`）。
+1. **下載並執行 `KeyKeyMac-1.0.38.pkg`**（或開啟 `KeyKeyMac-1.0.38-Universal.dmg` 後雙擊 `KeyKeyMac-1.0.38.pkg`）。
    > **macOS Gatekeeper 提示（未經付費 Apple Developer ID 公證之開源版本）：** 若系統顯示「無法驗證開發者」或「Apple 無法檢查是否包含惡意軟體」，只需：
-   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.36.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
+   > - **按右鍵（或按住 Control 點按）** `KeyKeyMac-1.0.38.pkg` → 選擇「**打開**」，或前往「**系統設定 → 隱私權與安全性**」點按「**強制打開**」；或
    > - 於核對 `SHA256SUMS.txt` 後，在終端機移除瀏覽器下載隔離屬性：
    >   ```bash
-   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.36*
+   >   xattr -dr com.apple.quarantine ~/Downloads/KeyKeyMac-1.0.38*
    >   ```
 2. **依安裝精靈完成安裝：** 會將 `KeyKey.app` 安裝至 `~/Library/Input Methods/KeyKey.app`（並自動清理舊版 `/Library/Input Methods/KeyKey.app`）且自動註冊 **KeyKey** 輸入來源。
 3. **切換至 KeyKey：** 按 **`⌃Space`**（`Control + Space`）或地球儀鍵（`🌐`）。若選單列未即時顯示 **KeyKey**，請前往「**系統設定 → 鍵盤 → 文字輸入 → 輸入來源 → 編輯… → `+` → 繁體中文 → KeyKey**」手動勾選，或登出再登入一次。
@@ -183,7 +183,7 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 | **速成三代／倉頡三代** | `速`／`倉` | 經典 KeyKey 三代速成與倉頡（預設 `BIG5-HKSCS` 字集），經 NFC 去重與零 PUA 豆腐字處理，具獨立三代偏好設定。 |
 | **速成五代（香港）** | `速` | 正宗香港五代速成，支援動態常用字置頂、經典 `z*` 標點優先、香港標準字形與 HKSCS。 |
 | **倉頡五代（香港）** | `倉` | 香港倉頡五代，保留香港字形寫法（`裏`、`着`、`羣`、`啓`、`邨`、`滙`、`恒`、`麪`）與 `<首碼>*<尾碼>` 萬用字元。 |
-| **混合輸入（倉頡＋粵語＋英譯）（`BlendedMixed`）** | `混` | 免切換同時輸入倉頡（可選三代或香港五代）、粵語連續拼音（沿用智慧粵語方案）與英文直譯粵語／繁體（如 `hqi → 我`、`tlw → 苖／銅鑼灣`、`but → 但係`、`forget → 唔記得`、`lift → 𨋢`），候選窗清楚標註來源標籤（`倉`／`粵`／`英譯`／`EN`），按 `Enter` 直出英文原文；亦支援於「偏好設定 → 一般」將英譯候選及自訂 `CustomEnglishTranslation.txt` 啟用至所有拉丁鍵輸入法。 |
+| **混合輸入（倉頡＋粵語＋英譯）（`BlendedMixed`）** | `混` | 免切換同時輸入三代＋香港五代雙碼倉頡（可選優先世代並附 `(+字根)` 餘碼提示）、粵語連續拼音（沿用智慧粵語方案）、英文直譯粵語／繁體（如 `igp`/`iogp → 應`、`tlw → 苖／銅鑼灣`、`but → 但係`、`forget → 唔記得`、`lift → 𨋢`）及網址／電郵／數字直打，候選窗清楚標註來源標籤（`倉`／`粵`／`英譯`／`EN`），按 `Enter` 直出英文原文；亦支援於「偏好設定 → 一般」將英譯候選及自訂 `CustomEnglishTranslation.txt` 啟用至所有拉丁鍵輸入法。 |
 | **五筆畫** | `筆` | 同時支援標準 `hspnz`、香港粵語 `wsadz` 及 macOS／六碼 `jklui`（`o` 為 `*` 萬用字元），並可於 **偏好設定 → 通用 → 五筆畫** 啟用六碼／T5 **`uiojkl`**（`l` 為 `*`）與 **G6 數字小鍵盤單手模式**（`78945 = 一丨丿丶乛`、`6 = *`、`.` 刪筆／返回、`0` 鎖定 `1–9` 選字、`+ / -` 翻頁）。 |
 | **漢語拼音（`HanyuPinyin`）** | `拼` | 支援香港教育標準的正統普通話繁體漢語拼音（全拼單字及 2–4 字標準詞語），嚴格 `ü → v`（`nv`/`lv`/`nve`/`lve`）與 `'` 隔音符號，以《通用規範漢字字典》與香港《常用字字形表》為讀音及字形基準，支援 `Tab` 切換聲調、可選 `1–5` 數字聲調練習模式、反查漢語拼音及詞庫自訂詞管理。 |
 | **好打注音／傳統注音** | `注` | 採用 2026 McBopomofo + OpenFormosa 語料，支援 5 種鍵盤排列、`BopomofoCorrection` 簡拼糾錯與可選 Big5 篩選。 |
@@ -211,7 +211,7 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 
 ## 為何選擇 KeyKeyMac
 
-| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.36`，2026） |
+| 比較項目 | 2009 舊版 macOS KeyKey | KeyKeyMac（`v1.0.38`，2026） |
 | :--- | :--- | :--- |
 | **系統架構** | 舊式 32 位元 Intel / Objective-C++ | **原生通用執行檔（Apple Silicon `arm64` + Intel `x86_64`）** `InputMethodKit` + 零套件純 Rust 核心 |
 | **詞庫記憶體** | 每鍵查詢 SQLite | **`KKLM2026`（`KeyKeyLexicon.klm`，約 `45.3 MiB`）** 零拷貝 POSIX `mmap(PROT_READ, MAP_SHARED)` 與 FNV-1a 校驗 |
@@ -250,7 +250,7 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 # 0. 安裝 Apple Silicon 與 Intel Rust 目標
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-# 1. 完整通用編譯 + Rust 單元測試 (103) + 離線與路徑稽核 + KeyKeyMacTests + .pkg/.dmg 打包
+# 1. 完整通用編譯 + Rust 單元測試 (107) + 離線與路徑稽核 + KeyKeyMacTests + .pkg/.dmg 打包
 ./Tools/build-macos.sh --package
 
 # 2. 選用：同時安裝並註冊至 ~/Library/Input Methods/KeyKey.app 供本機測試

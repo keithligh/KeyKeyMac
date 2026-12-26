@@ -259,19 +259,32 @@ public final class KeyKeyCandidatePanelController {
 
     /// Matches upstream KeyKeyWin `FormatCandidateAnnotationForMode` (`CandidateWindow.cpp`):
     /// vertical mode displays full `<key> · 倉 / 粵 / 英譯 / EN`; horizontal mode displays compact
-    /// source tags (`倉`, `粵`, `譯`, `EN`) so the candidate bar stays concise.
+    /// source tags (`倉`, `粵`, `譯`, `譯·粵`, `EN`) while preserving dynamic Cangjie remaining-radical
+    /// hints (e.g. `grmbc (+金) · 倉` -> `+金·倉`).
     public static func formatCandidateAnnotation(_ raw: String, horizontal: Bool) -> String {
         if raw.isEmpty { return "" }
         if !horizontal { return raw }
         let sep = " \u{00B7} "
-        let tag: String
-        if let range = raw.range(of: sep, options: .backwards) {
-            tag = String(raw[range.upperBound...])
-        } else {
-            tag = raw
+        let sepRange = raw.range(of: sep, options: .backwards)
+        var tag = sepRange != nil ? String(raw[sepRange!.upperBound...]) : raw
+        if tag == "英譯" {
+            tag = "譯"
+        } else if tag == "英译" {
+            tag = "译"
+        } else if tag == "英譯\u{00B7}粵" {
+            tag = "譯\u{00B7}粵"
+        } else if tag == "英译\u{00B7}粤" {
+            tag = "译\u{00B7}粤"
         }
-        if tag == "英譯" { return "譯" }
-        if tag == "英译" { return "译" }
+        if let range = sepRange {
+            let prefix = raw[..<range.lowerBound]
+            if let hintStart = prefix.range(of: "(+", options: .backwards),
+               let hintEnd = prefix[hintStart.upperBound...].firstIndex(of: ")"),
+               hintEnd > hintStart.upperBound {
+                let rem = "+" + String(prefix[hintStart.upperBound..<hintEnd])
+                return "\(rem)\u{00B7}\(tag)"
+            }
+        }
         return tag
     }
 

@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.36-win11-2026", "S2: Lexicon version == 1.0.36-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(["1.0.36-win11-2026", "1.0.38-win11-2026"].contains(runtime.databaseVersion), "S2: Lexicon version in {1.0.36-win11-2026, 1.0.38-win11-2026} (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -1796,7 +1796,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1043", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1043 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1044", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1044 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -4036,6 +4036,232 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
 
                 expect(retiredU2328 && kbdRect.width > 0 && inkBands >= 4 && transitions >= 8,
                        "S13p: FloatingBarPanel retires U+2328 font fallback (retired=\(retiredU2328)) and renders crisp multi-row vector mini-keyboard (bands=\(inkBands), transitions=\(transitions))")
+            }
+
+            // 13q. v1.0.37 + v1.0.38 upstream parity:
+            //      v1.0.37 Generic @E: exact-only gating, Quick 3 Backspace reopen, 5-Stroke non-stroke 'o' EN words;
+            //      v1.0.38 BlendedMixed dual-code CJ3+CJ5 HK, (+radical) hints & horizontal compact tags,
+            //      clean zx* z-prefix, ASCII Token Mode (URL/email/alphanum), idle post-digit pass-through + Mac reset,
+            //      and #2+ bigram boost keeping exact Cangjie #1 locked.
+            do {
+                let v38Dir = URL(fileURLWithPath: tempUser).appendingPathComponent("V1038SyncTest", isDirectory: true).path
+                try? fm.createDirectory(atPath: v38Dir, withIntermediateDirectories: true)
+                let v38GenPlist = KeyKeyPlistStore.pathForModule(userDir: v38Dir)
+                let v38BlendedPlist = KeyKeyPlistStore.pathForModule(userDir: v38Dir, moduleSuffix: "BlendedMixed")
+
+                let g38 = KeyKeyPlistDocument()
+                g38.setString("UiLanguage", "zh-HK")
+                g38.setString("PrimaryInputMethod", "BlendedMixed")
+                g38.setBool("EnableEnglishTranslation", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v38GenPlist, doc: g38)
+
+                let bm38 = KeyKeyPlistDocument()
+                bm38.setString("CangjieGeneration", "3")
+                bm38.setBool("UseDynamicFrequency", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v38BlendedPlist, doc: bm38)
+
+                let rt38 = KeyKeyRuntime(dataDir: dataDir, userDir: v38Dir)
+                expect(rt38.isInitialized, "S13q: v1.0.38 runtime initialized with untouched KLM")
+
+                let s38 = rt38.createSession()
+                s38.activate()
+
+                func typeOV38(_ str: String, clear: Bool = true) -> KeyKeyStepSnapshot {
+                    if clear { s38.clearComposition() }
+                    var last = KeyKeyStepSnapshot()
+                    for b in str.utf8 {
+                        let mods: UInt32 = (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")) ? UInt32(KK_MOD_SHIFT) : 0
+                        last = s38.handleOVKey(keyCode: UInt32(b), modifiers: mods)
+                    }
+                    return last
+                }
+
+                // (1) v1.0.37: Quick 3 Backspace reopen from live English + 5-Stroke non-stroke 'o' EN words + CJ3 @E: gating
+                expect(rt38.setPrimaryInputMethod("Generic-simplex-cin"), "S13q(1): Switch to Quick 3")
+                let q3Bu = typeOV38("bu")
+                let q3But = typeOV38("t", clear: false)
+                let q3Bs = s38.handleOVKey(keyCode: UInt32(KK_KEY_BACKSPACE), modifiers: 0)
+                let q3But2 = typeOV38("t", clear: false)
+                expect(q3Bu.candidateVisible
+                       && q3But.allCandidates.contains("但係")
+                       && q3Bs.candidateVisible && s38.isCandidateVisible
+                       && q3But2.allCandidates.contains("但係"),
+                       "S13q(1): Quick 3 'bu'->'t' (但係) -> Backspace reopens 2-radical 'bu' popup -> 't' recovers 但係 (bsVis=\(q3Bs.candidateVisible))")
+
+                expect(rt38.setPrimaryInputMethod("Generic-stroke5-cin"), "S13q(1): Switch to 5-Stroke")
+                let st5Go = typeOV38("go")
+                let st5To = typeOV38("to")
+                let st5Good = typeOV38("good")
+                _ = s38.handleOVKey(keyCode: UInt32(KK_KEY_BACKSPACE), modifiers: 0)
+                let st5BackGo = s38.handleOVKey(keyCode: UInt32(KK_KEY_BACKSPACE), modifiers: 0)
+                let st5HStar = typeOV38("h*")
+                g38.setString("PrimaryInputMethod", "Generic-stroke5-cin")
+                g38.setBool("EnableEnglishTranslation", false)
+                try? KeyKeyPlistStore.saveAtomic(path: v38GenPlist, doc: g38)
+                rt38.checkConfigStampsNow(signaled: true)
+                let st5HoPure = typeOV38("ho")
+                g38.setBool("EnableEnglishTranslation", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v38GenPlist, doc: g38)
+                rt38.checkConfigStampsNow(signaled: true)
+                expect(st5Go.allCandidates.contains("去") && st5Go.allCandidates.contains("go")
+                       && st5To.allCandidates.contains("去") && st5To.allCandidates.contains("to")
+                       && st5Good.allCandidates.contains("好")
+                       && st5BackGo.candidateVisible && st5BackGo.allCandidates.contains("去")
+                       && st5HStar.candidateVisible && !st5HStar.allCandidates.contains("h*")
+                       && st5HoPure.candidateVisible && !st5HoPure.allCandidates.contains("ho"),
+                       "S13q(1): 5-Stroke translates non-stroke 'o' words go/to (go->去, good->BS->BS->go keeps 去) while preserving h* and default-off 'ho' wildcards")
+
+                expect(rt38.setPrimaryInputMethod("Generic-Relaxhk-cin"), "S13q(1): Switch to RelaxHK for v1.0.37 @E: gating")
+                let rxGo = typeOV38("go")
+                let rxHou = typeOV38("hou")
+                expect(rxGo.candidates.contains("高")
+                       && !rxGo.candidateAnnotations.contains(where: { $0.contains("英譯") || $0.contains("EN") })
+                       && rxHou.candidates == ["浩"]
+                       && !rxHou.candidateAnnotations.contains(where: { $0.contains("hour") || $0.contains("house") }),
+                       "S13q(1): RelaxHK 2-letter 'go' (高) and 3-letter 'hou' (浩) omit @E: prefix pollution when .cin matches Chinese")
+
+                expect(rt38.setPrimaryInputMethod("Generic-cj-cin"), "S13q(1): Switch to Cangjie 3")
+                _ = typeOV38("oi")
+                let cj3OiSpace = s38.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                let cj3Forget = typeOV38("forget")
+                expect(cj3OiSpace.committedText == "伐"
+                       && cj3Forget.allCandidates.contains("唔記得"),
+                       "S13q(1): Cangjie 3 'oi'+Space commits '伐' directly (no @E: prefix pollution) while 6-letter 'forget' auto-opens live English 唔記得 (oi='\(cj3OiSpace.committedText)')")
+
+                // (2) v1.0.38: BlendedMixed dual-code CJ3 + CJ5 HK
+                expect(rt38.setPrimaryInputMethod("BlendedMixed"), "S13q(2): Switch to BlendedMixed")
+                let bmIgp = typeOV38("igp")
+                let bmIogp = typeOV38("iogp")
+                let bmDlwv = typeOV38("dlwv")
+                let bmDllv = typeOV38("dllv")
+                let bmMwyl = typeOV38("mwyl")
+                let bmMwsl = typeOV38("mwsl")
+                expect(bmIgp.candidates.first == "應" && bmIogp.candidates.first == "應"
+                       && bmDlwv.candidates.first == "樓" && bmDllv.candidates.first == "樓"
+                       && bmMwyl.candidates.first == "面" && bmMwsl.candidates.first == "面",
+                       "S13q(2): BlendedMixed dual-code CJ3+CJ5 HK merges igp/iogp->應, dlwv/dllv->樓, mwyl/mwsl->面")
+
+                // (3) v1.0.38: Dynamic (+radical) hints & horizontal compact CandidatePanel formatter
+                let bmGrmb = typeOV38("grmb")
+                let grmbAnn = bmGrmb.candidateAnnotations.first ?? ""
+                let compactGrmb = KeyKeyCandidatePanelController.formatCandidateAnnotation(grmbAnn, horizontal: true)
+                let compactEnCanto = KeyKeyCandidatePanelController.formatCandidateAnnotation("but · 英譯·粵", horizontal: true)
+                let compactEnCantoSC = KeyKeyCandidatePanelController.formatCandidateAnnotation("but · 英译·粤", horizontal: true)
+                expect(bmGrmb.candidates.first == "頡"
+                       && grmbAnn == "grmbc (+金) · 倉"
+                       && compactGrmb == "+金·倉"
+                       && compactEnCanto == "譯·粵"
+                       && compactEnCantoSC == "译·粤",
+                       "S13q(3): BlendedMixed 'grmb'->頡 has hint 'grmbc (+金) · 倉' (got '\(grmbAnn)'), horizontal compact='+金·倉' ('\(compactGrmb)'), 英譯·粵->'譯·粵' ('\(compactEnCanto)')")
+
+                // (4) v1.0.38: Clean zx* z-prefix (no Hiragana leakage on za/zc/zero/zoom)
+                let bmZa = typeOV38("za")
+                let bmZc = typeOV38("zc")
+                let bmZero = typeOV38("zero")
+                let bmZoom = typeOV38("zoom")
+                expect(!bmZa.allCandidates.contains("あ") && !bmZa.allCandidates.contains("い")
+                       && !bmZc.allCandidates.contains("あ") && !bmZc.allCandidates.contains("い")
+                       && bmZero.allCandidates.contains("零") && !bmZero.allCandidates.contains("あ")
+                       && !bmZoom.allCandidates.contains("あ") && !bmZoom.allCandidates.contains("い"),
+                       "S13q(4): BlendedMixed clean zx* rule excludes Hiragana あ/い on za/zc/zero/zoom and surfaces 零 for zero")
+
+                // (5) v1.0.38: ASCII Token Mode (BLENDED_TOKEN_MAX_LEN = 64) + in-range digit selection
+                _ = typeOV38("tklau315@gmail.com")
+                let emailComma = s38.handleOVKey(keyCode: UInt32(Character(",").asciiValue!), modifiers: 0)
+                expect(emailComma.committedText == "tklau315@gmail.com，",
+                       "S13q(5): BlendedMixed email + comma commits 'tklau315@gmail.com，' (got '\(emailComma.committedText)')")
+
+                var allTokensVerbatim = true
+                for tok in ["www.gov.hk", "https://keithli.com/KeyKeyMac?v=1", "iphone17", "keykey_mac", "chatgpt4", "xyz4"] {
+                    _ = typeOV38(tok)
+                    let ret = s38.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+                    if ret.committedText != tok {
+                        allTokensVerbatim = false
+                    }
+                }
+                let oiSnap38 = typeOV38("oi")
+                let aiIdx38 = oiSnap38.candidates.firstIndex(of: "愛") ?? -1
+                let oiPickAi = aiIdx38 >= 0
+                    ? s38.handleOVKey(keyCode: UInt32(0x31 + aiIdx38), modifiers: 0)
+                    : KeyKeyStepSnapshot()
+                expect(allTokensVerbatim
+                       && oiSnap38.candidates.first == "伐"
+                       && aiIdx38 >= 1 && aiIdx38 < 9
+                       && oiPickAi.committedText == "愛",
+                       "S13q(5): BlendedMixed commits URL/alphanum tokens verbatim on Return and keeps in-range digit selection oi+\(aiIdx38 + 1) -> 愛 (got '\(oiPickAi.committedText)')")
+
+                // (6) v1.0.38: Idle post-digit half-width pass-through (12:30, 3.14) + macOS Space/resetPassThroughContext reset
+                s38.clearComposition()
+                let macDigit1 = s38.handleMacKey(MacKeyInput(keyCode: 0x12, characters: "1"))
+                let macDigit2 = s38.handleMacKey(MacKeyInput(keyCode: 0x13, characters: "2"))
+                let macColonTest = s38.testMacKey(MacKeyInput(keyCode: 0x29, characters: ":", modifierFlags: [.shift]))
+                let macColon = s38.handleMacKey(MacKeyInput(keyCode: 0x29, characters: ":", modifierFlags: [.shift]))
+                let macDigit3 = s38.handleMacKey(MacKeyInput(keyCode: 0x14, characters: "3"))
+                let macDotTest = s38.testMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkPeriod, characters: "."))
+                let macDot = s38.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkPeriod, characters: "."))
+                // Idle Space must call kk_session_note_passthrough_key(ESC/SPACE) so subsequent '.' commits Chinese '。'
+                _ = s38.handleMacKey(MacKeyInput(keyCode: 0x14, characters: "3"))
+                let macSpaceIdle = s38.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkSpace, characters: " "))
+                let macPeriodAfterSpaceTest = s38.testMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkPeriod, characters: "."))
+                let macPeriodAfterSpace = s38.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkPeriod, characters: "."))
+                // Explicit resetPassThroughContext() (used by commitComposition) also resets post-digit state
+                _ = s38.handleMacKey(MacKeyInput(keyCode: 0x14, characters: "3"))
+                s38.resetPassThroughContext()
+                let macPeriodAfterReset = s38.handleMacKey(MacKeyInput(keyCode: MacKeyTranslator.vkPeriod, characters: "."))
+                expect(!macDigit1.handled && !macDigit2.handled
+                       && !macColonTest && !macColon.handled
+                       && !macDigit3.handled && !macDotTest && !macDot.handled
+                       && !macSpaceIdle.handled
+                       && macPeriodAfterSpaceTest && macPeriodAfterSpace.committedText == "。"
+                       && macPeriodAfterReset.committedText == "。",
+                       "S13q(6): BlendedMixed idle post-digit ':'/'.' pass through half-width (12:30, 3.14), and idle Space or resetPassThroughContext() restores full-width '。'")
+
+                // (7) v1.0.38: #2+ bigram boost (KLM static '香'+'gong'->'港' & SQLite user bigram keeping #1 exact CJ locked)
+                let gongBeforeHeung = typeOV38("gong")
+                s38.clearComposition()
+                _ = typeOV38("hda")
+                let commitHeung1 = s38.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                let gongAfterHeung = typeOV38("gong")
+                s38.clearComposition()
+
+                // Teach SQLite user bigram ('香', '@C:oi', '哀') via SmartCantonese 2-syllable progressive selection,
+                // then verify BlendedMixed lifts '哀' to #2 after '香' while locking #1='伐' and trailing 'oi' in allCandidates.
+                expect(rt38.setPrimaryInputMethod("SmartCantonese"), "S13q(7): Switch to SmartCantonese to record user bigram")
+                s38.activate()
+                func pickCandidateOnAnyPage(_ target: String) -> KeyKeyStepSnapshot {
+                    var snap = s38.snapshotState()
+                    for _ in 0..<max(1, snap.pageCount) {
+                        if let idx = snap.candidates.firstIndex(of: target) {
+                            return s38.selectCandidate(pageLocalIndex: idx)
+                        }
+                        snap = s38.changeCandidatePage(nextPage: true)
+                    }
+                    return snap
+                }
+                _ = typeOV38("heungoi")
+                _ = pickCandidateOnAnyPage("香")
+                let scCommitHeungOi = pickCandidateOnAnyPage("哀")
+                if s38.isComposing {
+                    _ = s38.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+                }
+
+                expect(rt38.setPrimaryInputMethod("BlendedMixed"), "S13q(7): Return to BlendedMixed for user bigram verification")
+                s38.activate()
+                _ = typeOV38("hda")
+                _ = s38.handleOVKey(keyCode: UInt32(KK_KEY_SPACE), modifiers: 0)
+                let oiAfterUserBigram = typeOV38("oi")
+                expect(commitHeung1.committedText == "香"
+                       && gongBeforeHeung.candidates.first == gongAfterHeung.candidates.first
+                       && gongAfterHeung.candidates.count >= 2 && gongAfterHeung.candidates[1] == "港"
+                       && gongAfterHeung.allCandidates.last == "gong"
+                       && (scCommitHeungOi.committedText.contains("哀") || !s38.isComposing)
+                       && oiAfterUserBigram.candidates.first == "伐"
+                       && oiAfterUserBigram.candidates.count >= 2 && oiAfterUserBigram.candidates[1] == "哀"
+                       && oiAfterUserBigram.allCandidates.last == "oi",
+                       "S13q(7): BlendedMixed #2+ bigram boosts 港 to #2 after 香 (locked #1=\(gongAfterHeung.candidates.first ?? ""), cands=\(gongAfterHeung.candidates.prefix(3))) and SQLite user bigram ('香','oi','哀') lifts 哀 to #2 while locking #1='伐' (got \(oiAfterUserBigram.candidates.prefix(4)))")
+
+                s38.clearComposition()
+                s38.deactivate()
             }
 
             // Restore test config

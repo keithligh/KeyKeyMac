@@ -544,11 +544,19 @@ struct CangjieSimplexTabView: View {
                 )) {
                     VStack(alignment: .leading, spacing: 7) {
                         Picker(
-                            store.t("混合輸入倉頡碼表世代：", "混合输入仓颉码表世代：", "Mixed Mode Cangjie Generation:"),
+                            store.t("混合輸入倉頡字碼：", "混合输入仓颉字码：", "Mixed Cangjie Table:"),
                             selection: store.deferredBinding(\.blendedCangjieGeneration)
                         ) {
-                            Text(store.t("第三代（經典標準，預設）", "第三代（经典标准，默认）", "3rd Generation (Classic, Default)")).tag("3")
-                            Text(store.t("第五代（香港標準）", "第五代（香港标准）", "5th Generation (Hong Kong)")).tag("5")
+                            Text(store.t(
+                                "三代優先（預設，同時支援三代＋五代字碼）",
+                                "三代优先（默认，同时支持三代＋五代字码）",
+                                "Cangjie 3 Priority (Default, CJ3 + CJ5 Dual-Code)"
+                            )).tag("3")
+                            Text(store.t(
+                                "五代優先（香港字形，同時支援五代＋三代字碼）",
+                                "五代优先（香港字形，同时支持五代＋三代字码）",
+                                "Cangjie 5 Priority (HK, CJ5 + CJ3 Dual-Code)"
+                            )).tag("5")
                         }
 
                         Toggle(
@@ -557,9 +565,9 @@ struct CangjieSimplexTabView: View {
                         )
 
                         Text(store.t(
-                            "「混合輸入」同時提供倉頡、粵語（沿用智慧粵語拼音方案）與英譯候選，按 Enter 可直接送出英文原文；上方開關亦可讓倉頡、速成、五筆畫、智慧粵語及漢語拼音共用英譯候選。",
-                            "「混合输入」同时提供仓颉、粤语（沿用智慧粤语拼音方案）与英译候选，按 Enter 可直接送出英文原文；上方开关亦可让仓颉、速成、五笔画、智慧粤语及汉语拼音共用英译候选。",
-                            "Mixed mode combines Cangjie, Cantonese (following your Smart Cantonese scheme), and English translation simultaneously (press Enter for raw English). The toggle above also enables English translation across Cangjie, Quick, 5-Stroke, Smart Cantonese, and Hanyu Pinyin."
+                            "「混合輸入」同時支援三代＋五代倉頡字碼（附 (+字根) 餘碼提示）、粵語（沿用智慧粵語拼音方案）、英譯候選，以及直接輸入網址、電郵與數字（按 Enter 送出英文原文）；上方開關亦可讓倉頡、速成、五筆畫、智慧粵語及漢語拼音共用英譯候選。",
+                            "「混合输入」同时支持三代＋五代仓颉字码（附 (+字根) 余码提示）、粤语（沿用智慧粤语拼音方案）、英译候选，以及直接输入网址、电邮与数字（按 Enter 送出英文原文）；上方开关亦可让仓颉、速成、五笔画、智慧粤语及汉语拼音共用英译候选。",
+                            "Mixed mode supports simultaneous CJ3 + CJ5 Cangjie codes (with (+radical) hints), Cantonese (following your Smart Cantonese scheme), English translation, and direct URL/email/number typing (press Enter for raw English). The toggle above also enables English translation across Cangjie, Quick, 5-Stroke, Smart Cantonese, and Hanyu Pinyin."
                         ))
                         .font(.caption)
                         .foregroundColor(.secondary)
