@@ -3955,6 +3955,89 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 s36.deactivate()
             }
 
+            // 13p. Floating Bar vector mini-keyboard icon regression test:
+            //      Retires U+2328 ("⌨") Apple Symbols font-fallback dash and proves @2x rendered
+            //      keyboardPillRect contains distinct multi-row keycap/spacebar/border ink bands.
+            do {
+                let repoRoot13p = URL(fileURLWithPath: #filePath)
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                let floatingSrc = (try? String(
+                    contentsOf: repoRoot13p.appendingPathComponent("MacOS/IME/FloatingBarPanel.swift"),
+                    encoding: .utf8
+                )) ?? ""
+                let retiredU2328 = !floatingSrc.contains("\u{2328}") && !floatingSrc.contains("\\u{2328}")
+
+                let fbKbd = KeyKeyFloatingBarController()
+                var fbKbdApp = KeyKeyAppearanceSettings()
+                fbKbdApp.showFloatingBar = true
+                fbKbdApp.floatingBarMiniMode = false
+                fbKbdApp.themeMode = "Light"
+                fbKbd.update(state: KeyKeyFloatingBarState(
+                    imId: "SmartCantonese",
+                    imName: "智慧粵語",
+                    isAlphanumeric: false,
+                    isFullWidth: false,
+                    isSimplified: false,
+                    appearance: fbKbdApp
+                ))
+
+                let kbdRect = fbKbd.keyboardPillRect
+                var transitions = 0
+                var inkBands = 0
+                if let contentView = fbKbd.hostPanel?.contentView, kbdRect.width > 0 {
+                    let bounds = contentView.bounds
+                    let scale: CGFloat = 2.0
+                    let pxW = max(1, Int(round(bounds.width * scale)))
+                    let pxH = max(1, Int(round(bounds.height * scale)))
+                    if let rep = NSBitmapImageRep(
+                        bitmapDataPlanes: nil,
+                        pixelsWide: pxW,
+                        pixelsHigh: pxH,
+                        bitsPerSample: 8,
+                        samplesPerPixel: 4,
+                        hasAlpha: true,
+                        isPlanar: false,
+                        colorSpaceName: .calibratedRGB,
+                        bytesPerRow: 0,
+                        bitsPerPixel: 0
+                    ) {
+                        rep.size = bounds.size
+                        contentView.cacheDisplay(in: bounds, to: rep)
+
+                        func luminanceAt(_ x: Int, _ y: Int) -> CGFloat {
+                            guard x >= 0, x < rep.pixelsWide, y >= 0, y < rep.pixelsHigh,
+                                  let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+                                return 1.0
+                            }
+                            return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
+                        }
+
+                        let bgLum = luminanceAt(
+                            Int(round((kbdRect.minX + 2.0) * scale)),
+                            Int(round((kbdRect.minY + 2.0) * scale))
+                        )
+                        let sampleX = Int(round((kbdRect.midX - 1.5) * scale))
+                        let yStart = Int(round((kbdRect.minY + 2.0) * scale))
+                        let yEnd = Int(round((kbdRect.maxY - 2.0) * scale))
+                        var prevInk = false
+                        for y in yStart...yEnd {
+                            let isInk = abs(luminanceAt(sampleX, y) - bgLum) > 0.12
+                            if isInk != prevInk {
+                                transitions += 1
+                                if isInk { inkBands += 1 }
+                                prevInk = isInk
+                            }
+                        }
+                    }
+                }
+                fbKbd.hide()
+
+                expect(retiredU2328 && kbdRect.width > 0 && inkBands >= 4 && transitions >= 8,
+                       "S13p: FloatingBarPanel retires U+2328 font fallback (retired=\(retiredU2328)) and renders crisp multi-row vector mini-keyboard (bands=\(inkBands), transitions=\(transitions))")
+            }
+
             // Restore test config
             gDocS13.setArray("ActivatedAroundFilters", [])
             try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)

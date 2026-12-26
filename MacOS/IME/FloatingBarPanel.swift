@@ -59,6 +59,7 @@ private final class FloatingBarView: NSView {
 
     override var isFlipped: Bool { true }
     var hasVisibleWidthPill: Bool { widthRect.width > 0 }
+    var currentKeyboardPillRect: NSRect { kbdRect }
 
     public func computeLayoutSize() -> NSSize {
         imRect = .zero; alphaRect = .zero; widthRect = .zero
@@ -163,6 +164,44 @@ private final class FloatingBarView: NSView {
         )
     }
 
+    private func drawKeyboardPill(_ rect: NSRect, active: Bool = false) {
+        guard rect.width > 0 else { return }
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        (active ? palette.highlightBackground : palette.pillBackground).setFill()
+        path.fill()
+
+        // Crisp vector mini-keyboard matching KeyKeyWin (FloatingBarWindow.cpp) across all DPIs/themes.
+        let fg = active ? palette.highlightText : palette.pillText
+        let cx = rect.midX
+        let cy = rect.midY
+        let kw: CGFloat = 15.2
+        let kh: CGFloat = 10.6
+        let kLeft = cx - kw * 0.5
+        let kTop = cy - kh * 0.5
+
+        let chassis = NSBezierPath(
+            roundedRect: NSRect(x: kLeft, y: kTop, width: kw, height: kh),
+            xRadius: 2.0,
+            yRadius: 2.0
+        )
+        chassis.lineWidth = 1.25
+        fg.setStroke()
+        chassis.stroke()
+
+        let keyW: CGFloat = 1.55
+        let keyH: CGFloat = 1.35
+        let rowY: [CGFloat] = [kTop + 3.0, kTop + 5.35]
+        let colX: [CGFloat] = [cx - 4.5, cx - 1.5, cx + 1.5, cx + 4.5]
+        fg.setFill()
+        for ky in rowY {
+            for kx in colX {
+                NSRect(x: kx - keyW * 0.5, y: ky - keyH * 0.5, width: keyW, height: keyH).fill()
+            }
+        }
+        let sbY = kTop + 7.85
+        NSRect(x: cx - 3.6, y: sbY - keyH * 0.5, width: 7.2, height: keyH).fill()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let st = state else { return }
         let alpha: CGFloat = st.appearance.transparentStatusBar ? 0.80 : 0.96
@@ -193,7 +232,7 @@ private final class FloatingBarView: NSView {
             drawPill(symRect, text: "☺", active: false)
         }
         if kbdRect.width > 0 {
-            drawPill(kbdRect, text: "⌨", active: false)
+            drawKeyboardPill(kbdRect, active: false)
         }
         drawPill(gearRect, text: "⚙", active: false)
     }
@@ -221,6 +260,7 @@ public final class KeyKeyFloatingBarController {
     public var panelLevel: NSWindow.Level { panel?.level ?? .normal }
     public var hasVisibleWidthPill: Bool { view?.hasVisibleWidthPill ?? false }
     public var currentImBadge: String { view?.state?.badge ?? "" }
+    internal var keyboardPillRect: NSRect { view?.currentKeyboardPillRect ?? .zero }
     internal var hostPanel: NSPanel? { panel }
 
     public init() {}
