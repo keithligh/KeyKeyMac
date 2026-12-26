@@ -53,6 +53,13 @@ public final class PreferencesStore: ObservableObject {
     @Published public var customAssocTailCount: Int = 0
     @Published public var customAssocHasFileOnDisk: Bool = false
     @Published public var customAssocErrorMessage: String = ""
+    @Published public var enableEnglishTranslation: Bool = false
+    @Published public var customEnglishText: String = ""
+    @Published public var customEnglishWordCount: Int = 0
+    @Published public var customEnglishCandidateCount: Int = 0
+    @Published public var customEnglishHasFileOnDisk: Bool = false
+    @Published public var customEnglishErrorMessage: String = ""
+    @Published public var blendedCangjieGeneration: String = "3" // "3" or "5"
     @Published public var reverseLookupId: String = ""
     @Published public var oneKeyTriggerKey: String = ""
     @Published public var chineseConverterToggleKey: String = ""
@@ -179,11 +186,13 @@ public final class PreferencesStore: ObservableObject {
     // Backing PlistDocuments (preserving unknown / custom keys cleanly)
     private var generalDoc = KeyKeyPlistDocument()
     private var cantoneseDoc = KeyKeyPlistDocument()
+    private var blendedMixedDoc = KeyKeyPlistDocument()
     private var pinyinDoc = KeyKeyPlistDocument()
     private var smartDoc = KeyKeyPlistDocument()
     private var tradDoc = KeyKeyPlistDocument()
     private var genericDocs: [String: KeyKeyPlistDocument] = [:]
     private var customAssocDirty: Bool = false
+    private var customEnglishDirty: Bool = false
     private var suppressDirty = false
     private var pendingViewActions: [@MainActor (PreferencesStore) -> Void] = []
     private var isViewActionFlushScheduled = false
@@ -289,6 +298,28 @@ public final class PreferencesStore: ObservableObject {
         return (customAssocHeadCount > 0 && !customAssocText.isEmpty) || customAssocHasFileOnDisk
     }
 
+    public var canResetCustomEnglishTranslation: Bool {
+        return (customEnglishWordCount > 0 && !customEnglishText.isEmpty) || customEnglishHasFileOnDisk
+    }
+
+    public var customEnglishTranslationStatusText: String {
+        if customEnglishWordCount > 0 && !customEnglishText.isEmpty {
+            return t(
+                "已載入 \(customEnglishWordCount) 個英文詞（\(customEnglishCandidateCount) 組譯詞，優先套用）",
+                "已加载 \(customEnglishWordCount) 个英文词（\(customEnglishCandidateCount) 组译词，优先套用）",
+                "\(customEnglishWordCount) words (\(customEnglishCandidateCount) entries, top priority)"
+            )
+        }
+        if customEnglishHasFileOnDisk {
+            return t(
+                "偵測到格式無效的自訂檔（可重設）",
+                "检测到格式无效的自定义文件（可重置）",
+                "Invalid custom file on disk (can reset)"
+            )
+        }
+        return t("未設定（使用內建英譯詞庫）", "未设置（使用内置英译词库）", "None (built-in English lexicon)")
+    }
+
     public var customAssociatedPhrasesStatusText: String {
         if customAssocHeadCount > 0 && !customAssocText.isEmpty {
             return t(
@@ -326,6 +357,7 @@ public final class PreferencesStore: ObservableObject {
 
         generalDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir))
         cantoneseDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartCantonese"))
+        blendedMixedDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "BlendedMixed"))
         pinyinDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "HanyuPinyin"))
         smartDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartMandarin"))
         tradDoc = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "TraditionalMandarin"))
@@ -357,6 +389,13 @@ public final class PreferencesStore: ObservableObject {
                 displayName: m.localizedName(uiLang: uiLang),
                 enabled: !suppressed.contains(m.moduleId.lowercased())
             ))
+            if m.moduleId == "Generic-cj5-hk-cin" {
+                rows.append(PreferencesModuleRow(
+                    id: "BlendedMixed",
+                    displayName: t("混合輸入（倉頡＋粵語＋英譯）", "混合输入（仓颉＋粤语＋英译）", "Mixed (Cangjie + Cantonese + EN)"),
+                    enabled: !suppressed.contains("blendedmixed")
+                ))
+            }
         }
         rows.append(PreferencesModuleRow(id: "HanyuPinyin", displayName: t("漢語拼音", "汉语拼音", "Hanyu Pinyin"), enabled: !suppressed.contains("hanyupinyin")))
         rows.append(PreferencesModuleRow(id: "SmartMandarin", displayName: t("好打注音", "好打注音", "Smart Phonetic"), enabled: !suppressed.contains("smartmandarin")))
@@ -397,6 +436,18 @@ public final class PreferencesStore: ObservableObject {
         customAssocHasFileOnDisk = customAssocState.fileExistsOnDisk
         customAssocErrorMessage = ""
         customAssocDirty = false
+
+        enableEnglishTranslation = generalDoc.getBool("EnableEnglishTranslation", defaultValue: false)
+        let customEnState = KeyKeyPlistStore.loadCustomEnglishTranslationState(userDir: userDir)
+        customEnglishText = customEnState.normalizedUtf8
+        customEnglishWordCount = customEnState.wordCount
+        customEnglishCandidateCount = customEnState.candidateCount
+        customEnglishHasFileOnDisk = customEnState.fileExistsOnDisk
+        customEnglishErrorMessage = ""
+        customEnglishDirty = false
+        let rawBlendedGen = blendedMixedDoc.getString("CangjieGeneration", defaultValue: "3").trimmingCharacters(in: .whitespacesAndNewlines)
+        blendedCangjieGeneration = (rawBlendedGen == "5") ? "5" : "3"
+
         bopomofoCorrection = aroundFilters.contains("BopomofoCorrection")
         reverseLookupId = aroundFilters.first(where: { $0.hasPrefix("ReverseLookup-") }) ?? ""
 
@@ -713,6 +764,10 @@ public final class PreferencesStore: ObservableObject {
         generalDoc.setString("OneKeyTriggerKey", oneKeyTriggerKey)
         generalDoc.setString("ChineseConverterToggleKey", chineseConverterToggleKey)
         generalDoc.setString("RepeatLastCommitTextKey", repeatLastCommitTextKey)
+        generalDoc.setBool("EnableEnglishTranslation", enableEnglishTranslation)
+        let normBlendedGen = (blendedCangjieGeneration.trimmingCharacters(in: .whitespacesAndNewlines) == "5") ? "5" : "3"
+        blendedCangjieGeneration = normBlendedGen
+        blendedMixedDoc.setString("CangjieGeneration", normBlendedGen)
 
         let suppressed = moduleRows.filter { !$0.enabled }.map { $0.id }
         generalDoc.setArray("ModulesSuppressedFromUI", suppressed)
@@ -803,6 +858,7 @@ public final class PreferencesStore: ObservableObject {
         do {
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir), doc: generalDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartCantonese"), doc: cantoneseDoc)
+            try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "BlendedMixed"), doc: blendedMixedDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "HanyuPinyin"), doc: pinyinDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "SmartMandarin"), doc: smartDoc)
             try KeyKeyPlistStore.saveAtomic(path: KeyKeyPlistStore.pathForModule(userDir: userDir, moduleSuffix: "TraditionalMandarin"), doc: tradDoc)
@@ -823,6 +879,14 @@ public final class PreferencesStore: ObservableObject {
                 )
                 customAssocHasFileOnDisk = !customAssocText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 customAssocDirty = false
+            }
+            if customEnglishDirty {
+                try KeyKeyPlistStore.saveCustomEnglishTranslationAtomic(
+                    userDir: userDir,
+                    normalizedUtf8: customEnglishText
+                )
+                customEnglishHasFileOnDisk = !customEnglishText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                customEnglishDirty = false
             }
             KeyKeyPlistStore.signalConfigReload(userDir: userDir)
             suppressDirty = true
@@ -896,6 +960,61 @@ public final class PreferencesStore: ObservableObject {
         customAssocHasFileOnDisk = false
         customAssocErrorMessage = ""
         customAssocDirty = true
+        markDirty()
+    }
+
+    // MARK: - Custom English Translation Table (`<user_dir>/CustomEnglishTranslation.txt`, staged until Apply/OK)
+
+    @discardableResult
+    public func stageCustomEnglishTranslation(from sourcePath: String) -> Result<KeyKeyCustomEnglishTranslationParsed, KeyKeyCinError> {
+        let trimmedPath = sourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fm = FileManager.default
+        guard !trimmedPath.isEmpty, fm.fileExists(atPath: trimmedPath) else {
+            let msg = t("找不到指定的自訂英譯詞表檔案。", "找不到指定的自定义英译词表文件。", "Selected custom English translation file was not found.")
+            customEnglishErrorMessage = msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        if let attrs = try? fm.attributesOfItem(atPath: trimmedPath),
+           let fileSize = attrs[.size] as? NSNumber,
+           fileSize.int64Value > Int64(KeyKeyPlistStore.customEnglishTranslationMaxBytes) {
+            let msg = t("檔案超過 4 MiB 上限。", "文件超过 4 MiB 上限。", "File exceeds the 4 MiB size limit.")
+            customEnglishErrorMessage = t("無法匯入自訂英譯詞表：", "无法导入自定义英译词表：", "Could not import custom English translation table: ") + msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        let rawData: Data
+        do {
+            rawData = try Data(contentsOf: URL(fileURLWithPath: trimmedPath))
+        } catch {
+            let msg = error.localizedDescription
+            customEnglishErrorMessage = t("無法匯入自訂英譯詞表：", "无法导入自定义英译词表：", "Could not import custom English translation table: ") + msg
+            return .failure(KeyKeyCinError(msg))
+        }
+
+        let parsedResult = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(rawData)
+        switch parsedResult {
+        case .success(let parsed):
+            customEnglishText = parsed.normalizedUtf8
+            customEnglishWordCount = parsed.wordCount
+            customEnglishCandidateCount = parsed.candidateCount
+            customEnglishErrorMessage = ""
+            customEnglishDirty = true
+            markDirty()
+        case .failure(let err):
+            customEnglishErrorMessage = t("無法匯入自訂英譯詞表：", "无法导入自定义英译词表：", "Could not import custom English translation table: ") + err.message
+        }
+        return parsedResult
+    }
+
+    public func resetCustomEnglishTranslation() {
+        guard canResetCustomEnglishTranslation else { return }
+        customEnglishText = ""
+        customEnglishWordCount = 0
+        customEnglishCandidateCount = 0
+        customEnglishHasFileOnDisk = false
+        customEnglishErrorMessage = ""
+        customEnglishDirty = true
         markDirty()
     }
 

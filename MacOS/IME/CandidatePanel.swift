@@ -32,6 +32,19 @@ private final class CandidateContentView: NSView {
         NSFont.systemFont(ofSize: CGFloat(max(11, min(28, appearanceSettings.candidateFontSize - 1))), weight: .medium)
     }
 
+    private var annotationFont: NSFont {
+        let sz = max(10, min(22, Int((Double(candidateFontPointSize) * 0.72).rounded())))
+        return NSFont.systemFont(ofSize: CGFloat(sz), weight: .regular)
+    }
+
+    fileprivate func annotationForIndex(_ idx: Int, horizontal: Bool) -> String {
+        guard idx < snapshot.candidateAnnotations.count else { return "" }
+        return KeyKeyCandidatePanelController.formatCandidateAnnotation(
+            snapshot.candidateAnnotations[idx],
+            horizontal: horizontal
+        )
+    }
+
     fileprivate func labelForIndex(_ idx: Int) -> String {
         if idx < snapshot.selectionKeys.count {
             return KeyKeyCandidatePanelController.formatSelectionKeyLabel(snapshot.selectionKeys[idx])
@@ -61,15 +74,20 @@ private final class CandidateContentView: NSView {
 
         let horizontal = snapshot.candidateHorizontal || appearanceSettings.horizontalCandidatePanel
         let count = snapshot.candidates.count
+        let aFont = annotationFont
 
         if horizontal {
             var x: CGFloat = pad
             for i in 0..<count {
                 let keyStr = labelForIndex(i)
                 let candStr = snapshot.candidates[i]
+                let annStr = annotationForIndex(i, horizontal: true)
                 let kW = ceil((keyStr as NSString).size(withAttributes: [.font: kFont]).width)
                 let cW = ceil((candStr as NSString).size(withAttributes: [.font: font]).width)
-                let w = kW + cW + 20
+                let aW: CGFloat = annStr.isEmpty
+                    ? 0
+                    : ceil((annStr as NSString).size(withAttributes: [.font: aFont]).width) + 6
+                let w = kW + cW + aW + 20
                 itemRects.append(NSRect(x: x, y: y, width: w, height: lineH))
                 x += w + 4
             }
@@ -86,9 +104,13 @@ private final class CandidateContentView: NSView {
             for i in 0..<count {
                 let keyStr = labelForIndex(i)
                 let candStr = snapshot.candidates[i]
+                let annStr = annotationForIndex(i, horizontal: false)
                 let kW = ceil((keyStr as NSString).size(withAttributes: [.font: kFont]).width)
                 let cW = ceil((candStr as NSString).size(withAttributes: [.font: font]).width)
-                maxRowW = max(maxRowW, kW + cW + 34 + pad * 2)
+                let aW: CGFloat = annStr.isEmpty
+                    ? 0
+                    : ceil((annStr as NSString).size(withAttributes: [.font: aFont]).width) + 14
+                maxRowW = max(maxRowW, kW + cW + aW + 34 + pad * 2)
             }
             for _ in 0..<count {
                 itemRects.append(NSRect(x: pad, y: y, width: maxRowW - pad * 2, height: lineH))
@@ -149,6 +171,8 @@ private final class CandidateContentView: NSView {
         }
 
         // Candidate items
+        let horizontal = snapshot.candidateHorizontal || appearanceSettings.horizontalCandidatePanel
+        let aFont = annotationFont
         for (i, rect) in itemRects.enumerated() where i < snapshot.candidates.count {
             let isHighlighted = (i == snapshot.highlightedCandidateIndex)
             let isLocked = snapshot.candidateInControl
@@ -164,6 +188,9 @@ private final class CandidateContentView: NSView {
             let keyColor: NSColor = (isHighlighted && isLocked)
                 ? pal.highlightText.withAlphaComponent(0.85)
                 : (isMaskedDot ? pal.secondaryText.withAlphaComponent(0.6) : pal.secondaryText)
+            let annColor: NSColor = (isHighlighted && isLocked)
+                ? pal.highlightText.withAlphaComponent(0.78)
+                : pal.secondaryText
 
             let kAttrs: [NSAttributedString.Key: Any] = [.font: kFont, .foregroundColor: keyColor]
             let cAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
@@ -174,10 +201,24 @@ private final class CandidateContentView: NSView {
                 at: NSPoint(x: rect.minX + 8, y: rect.minY + (rect.height - kSz.height) * 0.5),
                 withAttributes: kAttrs
             )
+            let candX = rect.minX + 8 + kSz.width + 6
             (snapshot.candidates[i] as NSString).draw(
-                at: NSPoint(x: rect.minX + 8 + kSz.width + 6, y: rect.minY + (rect.height - cSz.height) * 0.5),
+                at: NSPoint(x: candX, y: rect.minY + (rect.height - cSz.height) * 0.5),
                 withAttributes: cAttrs
             )
+
+            let annStr = annotationForIndex(i, horizontal: horizontal)
+            if !annStr.isEmpty {
+                let aAttrs: [NSAttributedString.Key: Any] = [.font: aFont, .foregroundColor: annColor]
+                let aSz = (annStr as NSString).size(withAttributes: aAttrs)
+                let annX: CGFloat = horizontal
+                    ? (candX + cSz.width + 5)
+                    : max(candX + cSz.width + 8, rect.maxX - 8 - aSz.width)
+                (annStr as NSString).draw(
+                    at: NSPoint(x: annX, y: rect.minY + (rect.height - aSz.height) * 0.5),
+                    withAttributes: aAttrs
+                )
+            }
         }
 
         // Page indicator & arrows
@@ -216,6 +257,24 @@ public final class KeyKeyCandidatePanelController {
         }
     }
 
+    /// Matches upstream KeyKeyWin `FormatCandidateAnnotationForMode` (`CandidateWindow.cpp`):
+    /// vertical mode displays full `<key> · 倉 / 粵 / 英譯 / EN`; horizontal mode displays compact
+    /// source tags (`倉`, `粵`, `譯`, `EN`) so the candidate bar stays concise.
+    public static func formatCandidateAnnotation(_ raw: String, horizontal: Bool) -> String {
+        if raw.isEmpty { return "" }
+        if !horizontal { return raw }
+        let sep = " \u{00B7} "
+        let tag: String
+        if let range = raw.range(of: sep, options: .backwards) {
+            tag = String(raw[range.upperBound...])
+        } else {
+            tag = raw
+        }
+        if tag == "英譯" { return "譯" }
+        if tag == "英译" { return "译" }
+        return tag
+    }
+
     private var panel: NSPanel?
     private var contentView: CandidateContentView?
     internal var hostPanel: NSPanel? { panel }
@@ -226,6 +285,11 @@ public final class KeyKeyCandidatePanelController {
     public var currentDisplayedKeyLabels: [String] {
         guard isVisible, let view = contentView, view.snapshot.candidateVisible else { return [] }
         return (0..<view.snapshot.candidates.count).map { view.labelForIndex($0) }
+    }
+    public var currentDisplayedAnnotations: [String] {
+        guard isVisible, let view = contentView, view.snapshot.candidateVisible else { return [] }
+        let horizontal = view.snapshot.candidateHorizontal || view.appearanceSettings.horizontalCandidatePanel
+        return (0..<view.snapshot.candidates.count).map { view.annotationForIndex($0, horizontal: horizontal) }
     }
 
     public var onSelectPageIndex: ((Int) -> Void)?

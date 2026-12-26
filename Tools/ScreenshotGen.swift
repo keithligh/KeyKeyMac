@@ -776,7 +776,7 @@ private final class ScreenshotRenderer {
         let botLabelSz = (botLabel as NSString).size(withAttributes: midAttrs)
         (botLabel as NSString).draw(at: NSPoint(x: (cardW - botLabelSz.width) * 0.5, y: div2Y + 18), withAttributes: midAttrs)
 
-        let badges = ["粵", "鬆", "耶", "速", "倉", "筆", "拼", "注", "A", "全", "簡"]
+        let badges = ["粵", "鬆", "耶", "速", "倉", "混", "筆", "拼", "注", "A", "全", "簡"]
         let stripW: CGFloat = min(cardW - 80, max(860, 28 + 48 + 78 + 24 + CGFloat(badges.count) * 26 + 40 + CGFloat(badges.count) * 36 + 28))
         let stripH: CGFloat = 72
         let stripX: CGFloat = (cardW - stripW) * 0.5

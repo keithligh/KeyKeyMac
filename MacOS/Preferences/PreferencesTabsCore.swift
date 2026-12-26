@@ -105,6 +105,57 @@ struct AssociatedPhraseSettingsSection: View {
     }
 }
 
+/// Shared leaf controls for global English-to-Cantonese/Traditional translation and custom table Import/Reset.
+/// Omits `@ObservedObject` per LEARNINGS.md #9 so parent tabs remain the single SwiftUI subscription owner.
+struct EnglishTranslationSettingsSection: View {
+    let store: PreferencesStore
+    let toggleLabel: String
+    let canResetCustom: Bool
+    let statusText: String
+    let errorMessage: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(toggleLabel, isOn: store.deferredBinding(\.enableEnglishTranslation))
+
+            HStack(spacing: 8) {
+                Text(store.t("自訂英譯詞表：", "自定义英译词表：", "Custom EN Table:"))
+                Button(store.t("匯入詞表...", "导入词表...", "Import...")) {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = []
+                    panel.allowsMultipleSelection = false
+                    panel.canChooseDirectories = false
+                    panel.message = store.t(
+                        "匯入自訂英譯詞表（每行：英文單字 + Tab/= + 逗號分隔譯詞；支援 UTF-8 / UTF-16 / Big5）",
+                        "导入自定义英译词表（每行：英文单词 + Tab/= + 逗号分隔译词；支持 UTF-8 / UTF-16 / Big5）",
+                        "Import Custom English Translation Table (word<Tab or =>cand1,cand2; UTF-8 / UTF-16 / Big5)"
+                    )
+                    if panel.runModal() == .OK, let url = panel.url {
+                        store.deferViewAction { _ = $0.stageCustomEnglishTranslation(from: url.path) }
+                    }
+                }
+
+                Button(store.t("重設", "重置", "Reset")) {
+                    store.deferViewAction { $0.resetCustomEnglishTranslation() }
+                }
+                .disabled(!canResetCustom)
+
+                Text(statusText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+
+            if !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 // MARK: - Tab 1: General
 
 struct GeneralTabView: View {
@@ -163,6 +214,14 @@ struct GeneralTabView: View {
                             canResetCustom: store.canResetCustomAssociatedPhrases,
                             statusText: store.customAssociatedPhrasesStatusText,
                             errorMessage: store.customAssocErrorMessage
+                        )
+
+                        EnglishTranslationSettingsSection(
+                            store: store,
+                            toggleLabel: KeyKeyLocalization.englishTranslationToggleLabel(lang: store.uiLang),
+                            canResetCustom: store.canResetCustomEnglishTranslation,
+                            statusText: store.customEnglishTranslationStatusText,
+                            errorMessage: store.customEnglishErrorMessage
                         )
 
                         let revOptions = store.reverseLookupOptions()
@@ -474,6 +533,37 @@ struct CangjieSimplexTabView: View {
                             statusText: store.customAssociatedPhrasesStatusText,
                             errorMessage: store.customAssocErrorMessage
                         )
+                    }
+                    .padding(6)
+                }
+
+                GroupBox(store.t(
+                    "混合輸入（倉頡＋粵語＋英譯）",
+                    "混合输入（仓颉＋粤语＋英译）",
+                    "Mixed (Cangjie + Cantonese + EN)"
+                )) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Picker(
+                            store.t("混合輸入倉頡碼表世代：", "混合输入仓颉码表世代：", "Mixed Mode Cangjie Generation:"),
+                            selection: store.deferredBinding(\.blendedCangjieGeneration)
+                        ) {
+                            Text(store.t("第三代（經典標準，預設）", "第三代（经典标准，默认）", "3rd Generation (Classic, Default)")).tag("3")
+                            Text(store.t("第五代（香港標準）", "第五代（香港标准）", "5th Generation (Hong Kong)")).tag("5")
+                        }
+
+                        Toggle(
+                            KeyKeyLocalization.englishTranslationToggleLabel(lang: store.uiLang),
+                            isOn: store.deferredBinding(\.enableEnglishTranslation)
+                        )
+
+                        Text(store.t(
+                            "「混合輸入」同時提供倉頡、粵語（沿用智慧粵語拼音方案）與英譯候選，按 Enter 可直接送出英文原文；上方開關亦可讓倉頡、速成、五筆畫、智慧粵語及漢語拼音共用英譯候選。",
+                            "「混合输入」同时提供仓颉、粤语（沿用智慧粤语拼音方案）与英译候选，按 Enter 可直接送出英文原文；上方开关亦可让仓颉、速成、五笔画、智慧粤语及汉语拼音共用英译候选。",
+                            "Mixed mode combines Cangjie, Cantonese (following your Smart Cantonese scheme), and English translation simultaneously (press Enter for raw English). The toggle above also enables English translation across Cangjie, Quick, 5-Stroke, Smart Cantonese, and Hanyu Pinyin."
+                        ))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(6)
                 }

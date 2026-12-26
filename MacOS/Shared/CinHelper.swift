@@ -292,6 +292,23 @@ public enum KeyKeyCinHelper {
         return .success((info, normalized))
     }
 
+    /// Canonical built-in IM ordering matching `EngineRust::available_input_methods` and
+    /// `KeyKeyWin` `CinHelper.BuiltInOrderedModuleIds` (`v1.0.35+`, 12 built-in modules).
+    public static let builtInOrderedModuleIds: [String] = [
+        "SmartCantonese",
+        "Generic-Relaxhk-cin",
+        "Generic-NewYale-cin",
+        "Generic-simplex-cin",
+        "Generic-cj-cin",
+        "Generic-simplex5-hk-cin",
+        "Generic-cj5-hk-cin",
+        "BlendedMixed",
+        "Generic-stroke5-cin",
+        "HanyuPinyin",
+        "SmartMandarin",
+        "TraditionalMandarin"
+    ]
+
     public static func builtInGenericModules() -> [KeyKeyCinTableInfo] {
         func make(_ id: String, tc: String, sc: String, en: String) -> KeyKeyCinTableInfo {
             let i = KeyKeyCinTableInfo()

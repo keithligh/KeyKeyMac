@@ -157,7 +157,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
     let runtime = KeyKeyRuntime(dataDir: dataDir, userDir: tempUser, localeOverride: "zh_HK")
     expect(runtime.isInitialized, "S2: KeyKeyRuntime initialized (\(runtime.lastError))")
     expect(runtime.isMemoryMappedLexiconActive, "S2: Zero-copy POSIX mmap active for KeyKeyLexicon.klm")
-    expect(runtime.databaseVersion == "1.0.34-win11-2026", "S2: Lexicon version == 1.0.34-win11-2026 (got '\(runtime.databaseVersion)')")
+    expect(runtime.databaseVersion == "1.0.36-win11-2026", "S2: Lexicon version == 1.0.36-win11-2026 (got '\(runtime.databaseVersion)')")
     expect(runtime.unigramCount >= 500_000, "S2: Unigram count >= 500,000 (actual: \(runtime.unigramCount))")
     expect(runtime.bigramCount >= 20_000, "S2: Bigram count >= 20,000 (actual: \(runtime.bigramCount))")
     expect(!KeyKeyRuntime.sqliteRuntimeVersion().isEmpty, "S2: macOS inbox libsqlite3 version: \(KeyKeyRuntime.sqliteRuntimeVersion())")
@@ -1796,7 +1796,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                let plistObj = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
                 expect((plistObj["CFBundleDevelopmentRegion"] as? String) == "en", "S12: KeyKey.app Info.plist sets CFBundleDevelopmentRegion = en (OpenVanilla 1.8.7)")
                 expect((plistObj["CFBundleSignature"] as? String) == "KEYK", "S12: KeyKey.app Info.plist sets CFBundleSignature = KEYK")
-                expect((plistObj["CFBundleVersion"] as? String) == "1042", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1042 for LaunchServices cache invalidation")
+                expect((plistObj["CFBundleVersion"] as? String) == "1043", "S12: KeyKey.app Info.plist bumps CFBundleVersion = 1043 for LaunchServices cache invalidation")
                 expect((plistObj["InputMethodConnectionName"] as? String) == "KeyKey_1_Connection", "S12: KeyKey.app Info.plist keeps InputMethodConnectionName for macOS 13-15 legacy IMKServer compatibility")
                 expect((plistObj["LSApplicationCategoryType"] as? String) == "public.app-category.utilities", "S12: KeyKey.app Info.plist sets LSApplicationCategoryType")
                 expect((plistObj["LSHasLocalizedDisplayName"] as? Bool) == true, "S12: KeyKey.app Info.plist sets LSHasLocalizedDisplayName = true")
@@ -3543,12 +3543,12 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 fbPy.hide()
 
                 expect(defaultIm34 == "SmartCantonese"
-                       && availIds34.count == 11
+                       && availIds34.count == 12
                        && idxSt5 >= 0 && idxPy == idxSt5 + 1 && idxSm == idxPy + 1
                        && pyZhHK == "漢語拼音" && pyZhCN == "汉语拼音" && pyEn == "Hanyu Pinyin"
                        && schemesLastIsJyutping && revLastIsJyutping
                        && badgePy == "拼" && fbPyBadge == "拼",
-                       "S13n(1): SmartCantonese default, 11 built-in IMs with HanyuPinyin (漢語拼音/汉语拼音/Hanyu Pinyin, badge 拼) right after 5-Stroke and ahead of SmartMandarin, Jyutping last (ids=\(availIds34), names=[\(pyZhHK),\(pyZhCN),\(pyEn)], badge=\(fbPyBadge))")
+                       "S13n(1): SmartCantonese default, 12 built-in IMs with HanyuPinyin (漢語拼音/汉语拼音/Hanyu Pinyin, badge 拼) right after 5-Stroke and ahead of SmartMandarin, Jyutping last (ids=\(availIds34), names=[\(pyZhHK),\(pyZhCN),\(pyEn)], badge=\(fbPyBadge))")
 
                 // Negative branding & README footer guardrail
                 let repoRoot34 = URL(fileURLWithPath: #filePath)
@@ -3760,6 +3760,201 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                 s34.deactivate()
             }
 
+            // 13o. v1.0.35 + v1.0.36: BlendedMixed (Cangjie + Cantonese + English translation, badge 混),
+            //      global opt-in EnableEnglishTranslation, CustomEnglishTranslation.txt hot-reload,
+            //      CandidatePanel annotations (vertical full vs horizontal compact), and v1.0.36 wildcard zero-match closure.
+            do {
+                let v36Dir = URL(fileURLWithPath: tempUser).appendingPathComponent("V1036BlendedMixedTest", isDirectory: true).path
+                try? fm.createDirectory(atPath: v36Dir, withIntermediateDirectories: true)
+                let v36GenPlist = KeyKeyPlistStore.pathForModule(userDir: v36Dir)
+                let v36BlendedPlist = KeyKeyPlistStore.pathForModule(userDir: v36Dir, moduleSuffix: "BlendedMixed")
+
+                let rt36 = KeyKeyRuntime(dataDir: dataDir, userDir: v36Dir)
+                expect(rt36.isInitialized, "S13o: v1.0.36 runtime initialized with recooked KLM")
+
+                // (1) Canonical 12-IM order, trilingual BlendedMixed names, badge "混", SmartCantonese default, Jyutping last
+                let g36 = KeyKeyPlistDocument()
+                g36.setString("UiLanguage", "zh-HK")
+                try? KeyKeyPlistStore.saveAtomic(path: v36GenPlist, doc: g36)
+                rt36.checkConfigStampsNow(signaled: true)
+                let avail36ZhHK = rt36.availableInputMethods()
+                let availIds36 = avail36ZhHK.map { $0.identifier }
+                let idxCj5 = availIds36.firstIndex(of: "Generic-cj5-hk-cin") ?? -1
+                let idxMix = availIds36.firstIndex(of: "BlendedMixed") ?? -1
+                let idxSt5_36 = availIds36.firstIndex(of: "Generic-stroke5-cin") ?? -1
+                let mixZhHK = avail36ZhHK.first(where: { $0.identifier == "BlendedMixed" })?.localizedName ?? ""
+
+                g36.setString("UiLanguage", "zh-CN")
+                try? KeyKeyPlistStore.saveAtomic(path: v36GenPlist, doc: g36)
+                rt36.checkConfigStampsNow(signaled: true)
+                let mixZhCN = rt36.availableInputMethods().first(where: { $0.identifier == "BlendedMixed" })?.localizedName ?? ""
+
+                g36.setString("UiLanguage", "en")
+                try? KeyKeyPlistStore.saveAtomic(path: v36GenPlist, doc: g36)
+                rt36.checkConfigStampsNow(signaled: true)
+                let mixEn = rt36.availableInputMethods().first(where: { $0.identifier == "BlendedMixed" })?.localizedName ?? ""
+
+                g36.setString("UiLanguage", "zh-HK")
+                try? KeyKeyPlistStore.saveAtomic(path: v36GenPlist, doc: g36)
+                rt36.checkConfigStampsNow(signaled: true)
+
+                let badgeMix = KeyKeyLocalization.inputMethodBadge(identifier: "BlendedMixed", localizedName: mixZhHK)
+                let badgeMixNameOnly = KeyKeyLocalization.inputMethodBadge(identifier: "", localizedName: mixZhHK)
+                let fbMix = KeyKeyFloatingBarController()
+                var fbMixApp = KeyKeyAppearanceSettings()
+                fbMixApp.showFloatingBar = true
+                fbMixApp.floatingBarMiniMode = true
+                fbMix.update(state: KeyKeyFloatingBarState(
+                    imId: "BlendedMixed",
+                    imName: mixZhHK,
+                    isAlphanumeric: false,
+                    isFullWidth: false,
+                    isSimplified: false,
+                    appearance: fbMixApp
+                ))
+                let fbMixBadge = fbMix.currentImBadge
+                fbMix.hide()
+
+                expect(rt36.primaryInputMethod() == "SmartCantonese"
+                       && availIds36 == KeyKeyCinHelper.builtInOrderedModuleIds
+                       && availIds36.count == 12
+                       && idxCj5 >= 0 && idxMix == idxCj5 + 1 && idxSt5_36 == idxMix + 1
+                       && mixZhHK == "混合輸入（倉頡＋粵語＋英譯）"
+                       && mixZhCN == "混合输入（仓颉＋粤语＋英译）"
+                       && mixEn == "Mixed (Cangjie + Cantonese + EN)"
+                       && badgeMix == "混" && badgeMixNameOnly == "混" && fbMixBadge == "混",
+                       "S13o(1): 12 built-in IMs match KeyKeyCinHelper.builtInOrderedModuleIds with BlendedMixed (badge 混) right after Cangjie 5 and ahead of 5-Stroke (ids=\(availIds36), names=[\(mixZhHK),\(mixZhCN),\(mixEn)], badge=\(fbMixBadge))")
+
+                // (2) BlendedMixed decoding (tlw, dllm, but, sometimes, forget, bread, lift, meeting + Return, CangjieGeneration=5, wildcard zero-match closure)
+                expect(rt36.setPrimaryInputMethod("BlendedMixed"), "S13o(2): Switch to BlendedMixed")
+                let s36 = rt36.createSession()
+                s36.activate()
+
+                func typeMix(_ str: String) -> KeyKeyStepSnapshot {
+                    s36.clearComposition()
+                    var last = KeyKeyStepSnapshot()
+                    for b in str.utf8 {
+                        last = s36.handleOVKey(keyCode: UInt32(b), modifiers: 0)
+                    }
+                    return last
+                }
+
+                let tlwSnap = typeMix("tlw")
+                let tlwHasAnnotations = tlwSnap.candidateAnnotations.count == tlwSnap.candidates.count && !tlwSnap.candidateAnnotations.isEmpty
+                expect(tlwSnap.candidates.first == "苖"
+                       && tlwSnap.candidateAnnotations.first == "tlw · 倉"
+                       && tlwSnap.allCandidates.contains("銅鑼灣")
+                       && tlwSnap.candidateAnnotations.contains("tlw · 粵")
+                       && tlwHasAnnotations,
+                       "S13o(2): BlendedMixed 'tlw' puts real Cangjie '苖' #1 ('tlw · 倉'), includes Cantonese acronym '銅鑼灣' ('tlw · 粵'), and decodes candidateAnnotations (cands=\(tlwSnap.candidates), anns=\(tlwSnap.candidateAnnotations))")
+
+                let hqiSnap = typeMix("hqi")
+                let butSnap = typeMix("but")
+                let sometimesSnap = typeMix("sometimes")
+                let forgetSnap = typeMix("forget")
+                let breadSnap = typeMix("bread")
+                let liftSnap = typeMix("lift")
+                expect(hqiSnap.candidates.first == "我"
+                       && butSnap.allCandidates.contains("但係")
+                       && sometimesSnap.allCandidates.contains("有時")
+                       && forgetSnap.allCandidates.contains("唔記得")
+                       && breadSnap.allCandidates.contains("麪包")
+                       && liftSnap.allCandidates.contains("𨋢"),
+                       "S13o(2): BlendedMixed decodes hqi->我, but->但係, sometimes->有時, forget->唔記得, bread->麪包, lift->𨋢")
+
+                let meetingSnap = typeMix("meeting")
+                let meetingCommit = s36.handleOVKey(keyCode: UInt32(KK_KEY_RETURN), modifiers: 0)
+                expect(meetingSnap.allCandidates.contains("開會") && meetingCommit.committedText == "meeting" && !s36.isComposing,
+                       "S13o(2): BlendedMixed 'meeting' offers '開會' and Return commits raw English 'meeting' (got '\(meetingCommit.committedText)')")
+
+                // CangjieGeneration = "5" reload
+                let bmDoc5 = KeyKeyPlistDocument()
+                bmDoc5.setString("CangjieGeneration", "5")
+                try? KeyKeyPlistStore.saveAtomic(path: v36BlendedPlist, doc: bmDoc5)
+                rt36.checkConfigStampsNow(signaled: true)
+                let gen5Snap = typeMix("hqi")
+                expect(gen5Snap.candidateVisible && gen5Snap.candidates.first == "我",
+                       "S13o(2): BlendedMixed reloads CangjieGeneration=5 cleanly and decodes 'hqi' -> '我'")
+
+                // v1.0.36 wildcard zero-match closure: candidate popup must close cleanly when wildcard has 0 matches
+                let wildZeroSnap = typeMix("z*zzzz")
+                expect(!wildZeroSnap.candidateVisible && !s36.isCandidateVisible,
+                       "S13o(2): v1.0.36 BlendedMixed wildcard zero-match closes candidate panel cleanly (visible=\(wildZeroSnap.candidateVisible))")
+
+                // (3) CandidatePanel vertical full vs horizontal compact annotation formatting & layout width
+                let annVert = KeyKeyCandidatePanelController.formatCandidateAnnotation("tlw · 倉", horizontal: false)
+                let annHorizCj = KeyKeyCandidatePanelController.formatCandidateAnnotation("tlw · 倉", horizontal: true)
+                let annHorizCanto = KeyKeyCandidatePanelController.formatCandidateAnnotation("粵", horizontal: true)
+                let annHorizTr = KeyKeyCandidatePanelController.formatCandidateAnnotation("英譯", horizontal: true)
+                let annHorizEn = KeyKeyCandidatePanelController.formatCandidateAnnotation("EN", horizontal: true)
+                expect(annVert == "tlw · 倉"
+                       && annHorizCj == "倉"
+                       && annHorizCanto == "粵"
+                       && annHorizTr == "譯"
+                       && annHorizEn == "EN",
+                       "S13o(3): CandidatePanel formats vertical full annotations and compact horizontal badges (got \(annVert), \(annHorizCj), \(annHorizCanto), \(annHorizTr), \(annHorizEn))")
+
+                let candCtrl36 = KeyKeyCandidatePanelController()
+                var plainSnap36 = KeyKeyStepSnapshot()
+                plainSnap36.candidateVisible = true
+                plainSnap36.candidates = ["銅鑼灣時代廣場", "銅鑼灣", "tlw"]
+                plainSnap36.selectionKeys = ["1", "2", "3"]
+                plainSnap36.candidateInControl = true
+                var annSnap36 = plainSnap36
+                annSnap36.candidateAnnotations = ["tlw · 倉", "粵", "EN"]
+                var vApp36 = KeyKeyAppearanceSettings()
+                vApp36.horizontalCandidatePanel = false
+                candCtrl36.update(snapshot: plainSnap36, appearance: vApp36, caretRect: NSRect(x: 200, y: 300, width: 2, height: 18))
+                let plainW36 = candCtrl36.currentFrame.width
+                candCtrl36.update(snapshot: annSnap36, appearance: vApp36, caretRect: NSRect(x: 200, y: 300, width: 2, height: 18))
+                let annW36 = candCtrl36.currentFrame.width
+                let shownAnnsV36 = candCtrl36.currentDisplayedAnnotations
+                vApp36.horizontalCandidatePanel = true
+                candCtrl36.update(snapshot: annSnap36, appearance: vApp36, caretRect: NSRect(x: 200, y: 300, width: 2, height: 18))
+                let shownAnnsH36 = candCtrl36.currentDisplayedAnnotations
+                candCtrl36.hide()
+                expect(annW36 > plainW36
+                       && shownAnnsV36 == ["tlw · 倉", "粵", "EN"]
+                       && shownAnnsH36 == ["倉", "粵", "EN"],
+                       "S13o(3): CandidatePanel expands vertical width for annotations (\(plainW36) -> \(annW36)) and displays full vertical / compact horizontal tags (V=\(shownAnnsV36), H=\(shownAnnsH36))")
+
+                // (4) Global opt-in EnableEnglishTranslation across Latin-key IMEs (excluding Bopomofo) + CustomEnglishTranslation.txt hot-reload
+                g36.setBool("EnableEnglishTranslation", true)
+                try? KeyKeyPlistStore.saveAtomic(path: v36GenPlist, doc: g36)
+                try? KeyKeyPlistStore.saveCustomEnglishTranslationAtomic(
+                    userDir: v36Dir,
+                    normalizedUtf8: "kktest\t測試𨋢,成功\n"
+                )
+                rt36.checkConfigStampsNow(signaled: true)
+
+                expect(rt36.setPrimaryInputMethod("Generic-simplex-cin"), "S13o(4): Switch to Quick 3")
+                let q3But = typeMix("but")
+                let q3Custom = typeMix("kktest")
+
+                expect(rt36.setPrimaryInputMethod("Generic-stroke5-cin"), "S13o(4): Switch to 5-Stroke")
+                let st5Forget = typeMix("forget")
+
+                expect(rt36.setPrimaryInputMethod("SmartCantonese"), "S13o(4): Switch to SmartCantonese")
+                let scForget = typeMix("forget")
+
+                expect(rt36.setPrimaryInputMethod("HanyuPinyin"), "S13o(4): Switch to HanyuPinyin")
+                let pyForget = typeMix("forget")
+
+                expect(rt36.setPrimaryInputMethod("SmartMandarin"), "S13o(4): Switch to SmartMandarin (Bopomofo excluded)")
+                let bpmfBut = typeMix("but")
+
+                expect(q3But.allCandidates.contains("但係")
+                       && q3Custom.allCandidates.contains("測試𨋢")
+                       && st5Forget.allCandidates.contains("唔記得")
+                       && scForget.allCandidates.contains("唔記得")
+                       && pyForget.allCandidates.contains("唔記得")
+                       && !bpmfBut.allCandidates.contains("但係"),
+                       "S13o(4): EnableEnglishTranslation=true surfaces translations in Quick 3, 5-Stroke, SmartCantonese, HanyuPinyin + hot-loaded CustomEnglishTranslation.txt (測試𨋢), while excluding Bopomofo")
+
+                s36.clearComposition()
+                s36.deactivate()
+            }
+
             // Restore test config
             gDocS13.setArray("ActivatedAroundFilters", [])
             try? KeyKeyPlistStore.saveAtomic(path: genPlistS13, doc: gDocS13)
@@ -3781,6 +3976,7 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
         expect(!prefsCoreSrc.contains("struct PunctuationStylePicker: View {\n    @ObservedObject")
                && !prefsCoreSrc.contains("struct CharacterSetPicker: View {\n    @ObservedObject")
                && !prefsCoreSrc.contains("struct AssociatedPhraseSettingsSection: View {\n    @ObservedObject")
+               && !prefsCoreSrc.contains("struct EnglishTranslationSettingsSection: View {\n    @ObservedObject")
                && !prefsExtraSrc.contains("struct CandidateColorPickerRow: View {\n    @ObservedObject")
                && !prefsExtraSrc.contains(".onChange(of: store.phraseReadingMode)")
                && !prefsExtraSrc.contains("store.objectWillChange.send()"),
@@ -4495,6 +4691,126 @@ private func runAllTests(dataDir: String, appBundlePath: String?) {
                        && prefsExtraSrc.contains(".tag(\"Pinyin\")")
                        && prefsCoreSrc.contains("CharacterSetPicker(store: store, selection: store.deferredBinding(\\.pinyinCharSet), defaultKey: \"\")"),
                        "S14: v1.0.34 PreferencesMain retitles Phonetic tab to 拼音／注音 / Pinyin / Phonetic, PhrasesTabView exposes Pinyin tag, and HanyuPinyin uses defaultKey='' on CharacterSetPicker")
+            }
+
+            // v1.0.35 + v1.0.36: 12 built-in moduleRows matching KeyKeyCinHelper.builtInOrderedModuleIds,
+            //                    EnableEnglishTranslation + BlendedMixed.plist CangjieGeneration round-trip,
+            //                    and CustomEnglishTranslation.txt parser / stage / Cancel / save / Reset lifecycle.
+            do {
+                let v36PrefsDir = URL(fileURLWithPath: tempUser).appendingPathComponent("PrefsV1036Test", isDirectory: true).path
+                try? fm.createDirectory(atPath: v36PrefsDir, withIntermediateDirectories: true)
+                let st36 = PreferencesStore(userDir: v36PrefsDir, dataDir: dataDir)
+                offscreenWin.contentView = NSHostingView(rootView: PreferencesRootView(store: st36, onClose: {}))
+                offscreenWin.contentView?.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+                let rowIds36 = st36.moduleRows.map { $0.id }
+                let defaults36OK = rowIds36 == KeyKeyCinHelper.builtInOrderedModuleIds
+                    && rowIds36.count == 12
+                    && !st36.enableEnglishTranslation
+                    && st36.blendedCangjieGeneration == "3"
+                    && st36.customEnglishWordCount == 0
+                    && !st36.canResetCustomEnglishTranslation
+
+                // CustomEnglishTranslation.txt parser checks (UTF-8 BOM, UTF-16LE, CP950, Plane-2 𨋢, delimiter split, malformed rejections)
+                let isEnFail: (Data) -> Bool = { data in
+                    if case .failure = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(data) { return true }
+                    return false
+                }
+                let badEnRejected = isEnFail(Data())
+                    && isEnFail(Data("but=\n".utf8))
+                    && isEnFail(Data("123\t測試\n".utf8))
+                    && isEnFail(Data("but\n".utf8))
+                    && isEnFail(Data("note\t,：備註\n".utf8))
+                    && isEnFail(Data("note\t,:備註\n".utf8))
+                    && isEnFail(Data("note\t,=備註\n".utf8))
+                    && isEnFail(Data([0x62, 0x75, 0x74, 0x00, 0xE4, 0xBD, 0x86]))
+
+                let utf8EnSample = "\u{FEFF}# comment\nLift = 𨋢 / 電梯 | 升降機\nBut\t但係,但是；然而\n"
+                var utf8EnOK = false
+                if case .success(let p) = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(Data(utf8EnSample.utf8)),
+                   case .success(let roundTrip) = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(Data(p.normalizedUtf8.utf8)) {
+                    utf8EnOK = p.wordCount == 2
+                        && p.candidateCount == 6
+                        && p.normalizedUtf8 == "lift\t𨋢,電梯,升降機\nbut\t但係,但是,然而\n"
+                        && roundTrip == p
+                }
+
+                var u16EnBytes = Data([0xFF, 0xFE])
+                u16EnBytes.append("Desk=書枱,寫字枱\n".data(using: .utf16LittleEndian) ?? Data())
+                var u16EnOK = false
+                if case .success(let p) = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(u16EnBytes) {
+                    u16EnOK = p.wordCount == 1 && p.candidateCount == 2 && p.normalizedUtf8 == "desk\t書枱,寫字枱\n"
+                }
+
+                // CP950: "bus\t巴,士\n" -> 62 75 73 09 A4 DA 2C A4 68 0A
+                let cp950EnBytes = Data([0x62, 0x75, 0x73, 0x09, 0xA4, 0xDA, 0x2C, 0xA4, 0x68, 0x0A])
+                var cp950EnOK = false
+                if case .success(let p) = KeyKeyPlistStore.parseCustomEnglishTranslationBytes(cp950EnBytes) {
+                    cp950EnOK = p.wordCount == 1 && p.candidateCount == 2 && p.normalizedUtf8 == "bus\t巴,士\n"
+                }
+
+                let customEnSrcPath = (v36PrefsDir as NSString).appendingPathComponent("import_en.txt")
+                try? Data(utf8EnSample.utf8).write(to: URL(fileURLWithPath: customEnSrcPath))
+                let customEnDiskPath = KeyKeyPlistStore.pathForCustomEnglishTranslation(userDir: v36PrefsDir)
+
+                // Stage custom table + toggle + Gen 5, then Cancel (loadAll) -> disk stays clean
+                st36.selectTab(.cangjie)
+                st36.deferredBinding(\.enableEnglishTranslation).wrappedValue = true
+                st36.deferredBinding(\.blendedCangjieGeneration).wrappedValue = "5"
+                st36.flushPendingViewActions()
+                let stagedEnOK: Bool = {
+                    if case .success = st36.stageCustomEnglishTranslation(from: customEnSrcPath) { return true }
+                    return false
+                }()
+                let cleanBeforeCancel = !fm.fileExists(atPath: customEnDiskPath) && st36.isDirty
+                st36.loadAll()
+                let restoredOnCancel = !st36.enableEnglishTranslation
+                    && st36.blendedCangjieGeneration == "3"
+                    && st36.customEnglishWordCount == 0
+                    && !st36.isDirty
+                    && !fm.fileExists(atPath: customEnDiskPath)
+
+                // Apply / saveAll persists EnableEnglishTranslation, BlendedMixed.plist CangjieGeneration="5", and CustomEnglishTranslation.txt
+                st36.selectTab(.general)
+                st36.deferredBinding(\.enableEnglishTranslation).wrappedValue = true
+                st36.deferredBinding(\.blendedCangjieGeneration).wrappedValue = "5"
+                st36.flushPendingViewActions()
+                _ = st36.stageCustomEnglishTranslation(from: customEnSrcPath)
+                let saved36 = st36.saveAll()
+                let diskGen36 = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v36PrefsDir))
+                let diskBm36 = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v36PrefsDir, moduleSuffix: "BlendedMixed"))
+                let diskEnTxt = (try? String(contentsOfFile: customEnDiskPath, encoding: .utf8)) ?? ""
+                let reloaded36 = PreferencesStore(userDir: v36PrefsDir, dataDir: dataDir)
+                let loadedDiskState36 = KeyKeyPlistStore.loadCustomEnglishTranslationState(userDir: v36PrefsDir)
+                let reloadedBeforeResetOK = reloaded36.enableEnglishTranslation
+                    && reloaded36.blendedCangjieGeneration == "5"
+                    && reloaded36.customEnglishWordCount == 2
+                    && reloaded36.customEnglishCandidateCount == 6
+                    && reloaded36.customEnglishText == diskEnTxt
+                    && loadedDiskState36.normalizedUtf8 == diskEnTxt
+
+                // Reset + saveAll deletes CustomEnglishTranslation.txt cleanly
+                reloaded36.resetCustomEnglishTranslation()
+                reloaded36.deferredBinding(\.blendedCangjieGeneration).wrappedValue = "3"
+                reloaded36.flushPendingViewActions()
+                let reset36Saved = reloaded36.saveAll()
+                let diskBm36Reset = KeyKeyPlistStore.load(path: KeyKeyPlistStore.pathForModule(userDir: v36PrefsDir, moduleSuffix: "BlendedMixed"))
+
+                expect(defaults36OK
+                       && badEnRejected && utf8EnOK && u16EnOK && cp950EnOK
+                       && stagedEnOK && cleanBeforeCancel && restoredOnCancel
+                       && saved36
+                       && diskGen36.getBool("EnableEnglishTranslation", defaultValue: false)
+                       && diskBm36.getString("CangjieGeneration", defaultValue: "3") == "5"
+                       && diskEnTxt == "lift\t𨋢,電梯,升降機\nbut\t但係,但是,然而\n"
+                       && reloadedBeforeResetOK
+                       && reloaded36.blendedCangjieGeneration == "3"
+                       && reset36Saved
+                       && !fm.fileExists(atPath: customEnDiskPath)
+                       && !reloaded36.canResetCustomEnglishTranslation
+                       && diskBm36Reset.getString("CangjieGeneration", defaultValue: "") == "3",
+                       "S14: v1.0.35/v1.0.36 12-IM moduleRows, EnableEnglishTranslation, BlendedMixed CangjieGeneration (3<->5), and CustomEnglishTranslation.txt parser/stage/Cancel/save/Reset lifecycle pass")
             }
 
             offscreenWin.contentView = nil

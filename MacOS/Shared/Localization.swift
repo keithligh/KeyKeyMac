@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Trilingual Localization (zh-HK / zh-CN / en) & Product Constants
 
 public enum KeyKeyLocalization {
-    public static let appVersion = "1.0.34"
+    public static let appVersion = "1.0.36"
     public static let authorLinkedInURL = "https://www.linkedin.com/in/keithlihk/"
     public static let authorWebsiteURL = "https://keithli.com/"
     public static let githubRepoURL = "https://github.com/keithligh/KeyKeyMac"
@@ -75,7 +75,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.34):
+    /// Canonical Reverse Lookup order (1:1 with KeyKeyWin v1.0.36):
     /// Disabled default first, HK Cantonese built-in targets ahead of Cangjie / 5-Stroke /
     /// Bopomofo / Hanyu Pinyin, with LSHK Jyutping strictly last built-in.
     public static func builtInReverseLookupOptions(lang: String) -> [ReverseLookupOption] {
@@ -105,12 +105,13 @@ public enum KeyKeyLocalization {
         )
     }
 
-    /// Canonical single-character status badge for each input method (1:1 with KeyKeyWin v1.0.34).
+    /// Canonical single-character status badge for each input method (1:1 with KeyKeyWin v1.0.36).
     public static func inputMethodBadge(identifier: String, localizedName: String = "") -> String {
         let id = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         if id == "SmartCantonese" { return "粵" }
         if id == "Generic-Relaxhk-cin" { return "鬆" }
         if id == "Generic-NewYale-cin" { return "耶" }
+        if id == "BlendedMixed" { return "混" }
         if id.localizedCaseInsensitiveContains("simplex") { return "速" }
         if id.localizedCaseInsensitiveContains("stroke5") { return "筆" }
         if id == "HanyuPinyin" { return "拼" }
@@ -122,6 +123,7 @@ public enum KeyKeyLocalization {
             if name == "智慧粵語" || name == "智慧粤语" || name == "Smart Cantonese" { return "粵" }
             if name.contains("鬆馳") || name.contains("松驰") || name.localizedCaseInsensitiveContains("RelaxHK") { return "鬆" }
             if name.contains("新耶魯") || name.contains("新耶鲁") || name.localizedCaseInsensitiveContains("NewYale") { return "耶" }
+            if name.contains("混合") || name.localizedCaseInsensitiveContains("Mixed") { return "混" }
             if name.contains("速成") || name.localizedCaseInsensitiveContains("Quick") { return "速" }
             if name.contains("五筆畫") || name.contains("五笔画") || name.localizedCaseInsensitiveContains("5-Stroke") { return "筆" }
             if name == "漢語拼音" || name == "汉语拼音" || name.localizedCaseInsensitiveContains("Hanyu Pinyin") { return "拼" }
@@ -162,6 +164,15 @@ public enum KeyKeyLocalization {
             zhHK: "首字母混拼（如 dunglc → 凍檸茶、gwongdw → 廣東話）",
             zhCN: "首字母混拼（如 dunglc → 冻柠茶、gwongdw → 广东话）",
             en: "Mixed abbreviations (e.g. dunglc → 凍檸茶, gwongdw → 廣東話)"
+        )
+    }
+
+    public static func englishTranslationToggleLabel(lang: String) -> String {
+        return t(
+            lang,
+            zhHK: "打英文單字直出粵語／繁體翻譯候選（如 but → 但係、forget → 唔記得、lift → 𨋢）",
+            zhCN: "打英文单词直出粤语／繁体翻译候选（如 but → 但係、forget → 唔記得、lift → 𨋢）",
+            en: "English-to-Cantonese/Traditional translation candidates (e.g. but → 但係, forget → 唔記得, lift → 𨋢)"
         )
     }
 
@@ -277,7 +288,7 @@ public enum KeyKeyLocalization {
         public let label: String
     }
 
-    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.34):
+    /// Canonical Associated Phrase Lexicon Mode order (1:1 with KeyKeyWin v1.0.36):
     /// Cantonese Everyday default first, Traditional Written Chinese second.
     public static func associatedPhraseModes(lang: String) -> [AssociatedPhraseModeOption] {
         return [

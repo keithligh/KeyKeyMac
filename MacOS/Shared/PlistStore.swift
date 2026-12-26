@@ -116,6 +116,32 @@ public struct KeyKeyCustomAssociatedPhrasesDiskState: Equatable {
     }
 }
 
+public struct KeyKeyCustomEnglishTranslationParsed: Equatable {
+    public let normalizedUtf8: String
+    public let wordCount: Int
+    public let candidateCount: Int
+
+    public init(normalizedUtf8: String, wordCount: Int, candidateCount: Int) {
+        self.normalizedUtf8 = normalizedUtf8
+        self.wordCount = wordCount
+        self.candidateCount = candidateCount
+    }
+}
+
+public struct KeyKeyCustomEnglishTranslationDiskState: Equatable {
+    public let normalizedUtf8: String
+    public let wordCount: Int
+    public let candidateCount: Int
+    public let fileExistsOnDisk: Bool
+
+    public init(normalizedUtf8: String, wordCount: Int, candidateCount: Int, fileExistsOnDisk: Bool) {
+        self.normalizedUtf8 = normalizedUtf8
+        self.wordCount = wordCount
+        self.candidateCount = candidateCount
+        self.fileExistsOnDisk = fileExistsOnDisk
+    }
+}
+
 public enum KeyKeyPlistStore {
     /// Matches `EngineRust/src/engine.rs` `LOADER_IDENTIFIER` so macOS and Windows plists are 100% compatible.
     public static let vendorId = "com.keykeywin.KeyKey"
@@ -124,6 +150,9 @@ public enum KeyKeyPlistStore {
     public static let customAssociatedPhrasesFileName = "CustomAssociatedPhrases.txt"
     public static let associatedPhraseMaxTailsPerHead = 72
     public static let customAssociatedPhrasesMaxBytes = 4 * 1024 * 1024
+    public static let customEnglishTranslationFileName = "CustomEnglishTranslation.txt"
+    public static let customEnglishTranslationMaxCandidatesPerWord = 24
+    public static let customEnglishTranslationMaxBytes = 4 * 1024 * 1024
     public static let reloadNotificationName = Notification.Name("com.keithli.inputmethod.KeyKey.ReloadConfig")
     public static let openPreferencesTabNotification = Notification.Name("com.keithli.inputmethod.KeyKey.OpenPreferencesTab")
 
@@ -492,6 +521,230 @@ public enum KeyKeyPlistStore {
 
     public static func saveCustomAssociatedPhrasesAtomic(userDir: String, normalizedUtf8: String) throws {
         let path = pathForCustomAssociatedPhrases(userDir: userDir)
+        let fm = FileManager.default
+        if normalizedUtf8.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard fm.fileExists(atPath: path) else { return }
+            do {
+                try fm.removeItem(atPath: path)
+            } catch let err as NSError {
+                if (err.domain == NSCocoaErrorDomain && err.code == NSFileNoSuchFileError) ||
+                    (err.domain == NSPOSIXErrorDomain && err.code == Int(ENOENT)) {
+                    return
+                }
+                throw err
+            }
+            return
+        }
+
+        try fm.createDirectory(atPath: userDir, withIntermediateDirectories: true)
+        let tmpPath = "\(path).\(getpid()).\(UUID().uuidString).tmp"
+        do {
+            try Data(normalizedUtf8.utf8).write(to: URL(fileURLWithPath: tmpPath))
+            if Darwin.rename(tmpPath, path) != 0 {
+                let errCode = errno
+                try? fm.removeItem(atPath: tmpPath)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errCode))
+            }
+        } catch {
+            try? fm.removeItem(atPath: tmpPath)
+            throw error
+        }
+    }
+
+    public static func pathForCustomEnglishTranslation(userDir: String) -> String {
+        return (userDir as NSString).appendingPathComponent(customEnglishTranslationFileName)
+    }
+
+    private static func isCustomEnglishWordScalar(_ scalar: UnicodeScalar) -> Bool {
+        return (scalar.value >= 0x41 && scalar.value <= 0x5A) || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+    }
+
+    private static func isCustomEnglishKeyDelimiter(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x0009, 0x0020, 0x3000, 0x003D, 0x003A, 0xFF1A:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isCustomEnglishCandidateSeparator(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x002C, 0xFF0C, 0x3001, 0x003B, 0xFF1B, 0x0009, 0x002F, 0x007C, 0x0020, 0x3000:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Strict 1:1 parser/normalizer for `<user_dir>/CustomEnglishTranslation.txt` matching
+    /// `EngineRust/src/engine.rs` (`parse_custom_english_translation_bytes`) and
+    /// `KeyKeyWin/WindowsModern/Preferences/PlistStore.cs` (`TryParseCustomEnglishTranslationBytes`).
+    public static func parseCustomEnglishTranslationBytes(
+        _ data: Data
+    ) -> Result<KeyKeyCustomEnglishTranslationParsed, KeyKeyCinError> {
+        if data.isEmpty {
+            return .failure(KeyKeyCinError("The custom English translation file is empty."))
+        }
+        if data.count > customEnglishTranslationMaxBytes {
+            return .failure(KeyKeyCinError("The custom English translation file exceeds the 4 MiB size limit."))
+        }
+
+        let decoded: String
+        switch KeyKeyCinHelper.decodeTraditionalTextBytes(data) {
+        case .success(let s): decoded = s
+        case .failure(let err): return .failure(err)
+        }
+        if decoded.unicodeScalars.contains("\0") {
+            return .failure(KeyKeyCinError("Binary NUL character detected in custom English translation file."))
+        }
+
+        let normalizedLines = decoded
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+
+        var wordOrder: [String] = []
+        var wordMap: [String: [String]] = [:]
+        var wordSeen: [String: Set<String>] = [:]
+
+        for (idx, rawLineSub) in normalizedLines.enumerated() {
+            let lineNum = idx + 1
+            var scalars = Array(rawLineSub.unicodeScalars)
+            if idx == 0 && scalars.first?.value == 0xFEFF {
+                scalars.removeFirst()
+            }
+            var start = 0
+            var end = scalars.count
+            while start < end && isCustomAssocTrimWhitespace(scalars[start]) { start += 1 }
+            while end > start && isCustomAssocTrimWhitespace(scalars[end - 1]) { end -= 1 }
+            if start >= end { continue }
+
+            let firstVal = scalars[start].value
+            if firstVal == 0x0023 || firstVal == 0x003B { continue } // '#' or ';'
+            if end - start >= 2 && firstVal == 0x002F && scalars[start + 1].value == 0x002F { continue } // '//'
+
+            var delimIdx = -1
+            for i in start..<end {
+                if isCustomEnglishKeyDelimiter(scalars[i]) {
+                    delimIdx = i
+                    break
+                }
+            }
+            let keyLen = delimIdx - start
+            guard delimIdx > start && keyLen <= 24 else {
+                return .failure(KeyKeyCinError("Line \(lineNum) must start with a 1-24 letter English word followed by TAB, '=', or space."))
+            }
+            for i in start..<delimIdx {
+                if !isCustomEnglishWordScalar(scalars[i]) {
+                    return .failure(KeyKeyCinError("Line \(lineNum) English key must contain only ASCII letters A-Z."))
+                }
+            }
+            let key = String(String.UnicodeScalarView(scalars[start..<delimIdx])).lowercased()
+
+            var valStart = delimIdx
+            while valStart < end && isCustomEnglishKeyDelimiter(scalars[valStart]) { valStart += 1 }
+            guard valStart < end else {
+                return .failure(KeyKeyCinError("Line \(lineNum) has no translations after the English word."))
+            }
+
+            var cands = wordMap[key] ?? []
+            var seen = wordSeen[key] ?? []
+            if wordMap[key] == nil {
+                wordOrder.append(key)
+            }
+
+            var foundAnyCand = false
+            var segStart = valStart
+            for i in valStart...end {
+                let atSep = (i == end) || isCustomEnglishCandidateSeparator(scalars[i])
+                if !atSep { continue }
+                var tStart = segStart
+                var tEnd = i
+                while tStart < tEnd && isCustomAssocTrimWhitespace(scalars[tStart]) { tStart += 1 }
+                while tEnd > tStart && isCustomAssocTrimWhitespace(scalars[tEnd - 1]) { tEnd -= 1 }
+                if tStart < tEnd {
+                    let slice = scalars[tStart..<tEnd]
+                    let firstScalar = scalars[tStart].value
+                    if firstScalar == 0x003D || firstScalar == 0x003A || firstScalar == 0xFF1A { // '=', ':', '：'
+                        return .failure(KeyKeyCinError("Line \(lineNum) translation candidate cannot start with '=', ':', or '：'."))
+                    }
+                    if slice.count > 24 || slice.contains(where: isCustomAssocControl) {
+                        return .failure(KeyKeyCinError("Line \(lineNum) contains an invalid or overly long translation (>24 characters)."))
+                    }
+                    let tok = String(String.UnicodeScalarView(slice))
+                    foundAnyCand = true
+                    if cands.count < customEnglishTranslationMaxCandidatesPerWord && seen.insert(tok).inserted {
+                        cands.append(tok)
+                    }
+                }
+                segStart = i + 1
+            }
+
+            guard foundAnyCand else {
+                return .failure(KeyKeyCinError("Line \(lineNum) has no valid translation candidates."))
+            }
+            wordMap[key] = cands
+            wordSeen[key] = seen
+        }
+
+        var output = ""
+        var totalWords = 0
+        var totalCands = 0
+        for w in wordOrder {
+            guard let list = wordMap[w], !list.isEmpty else { continue }
+            totalWords += 1
+            totalCands += list.count
+            output.append(w)
+            output.append("\t")
+            output.append(list.joined(separator: ","))
+            output.append("\n")
+        }
+
+        if totalWords == 0 || totalCands == 0 {
+            return .failure(KeyKeyCinError("No valid English translation entries were found in the file."))
+        }
+        if output.utf8.count > customEnglishTranslationMaxBytes {
+            return .failure(KeyKeyCinError("The custom English translation file exceeds the 4 MiB normalized UTF-8 size limit."))
+        }
+
+        return .success(KeyKeyCustomEnglishTranslationParsed(
+            normalizedUtf8: output,
+            wordCount: totalWords,
+            candidateCount: totalCands
+        ))
+    }
+
+    public static func loadCustomEnglishTranslationState(userDir: String) -> KeyKeyCustomEnglishTranslationDiskState {
+        let path = pathForCustomEnglishTranslation(userDir: userDir)
+        let exists = FileManager.default.fileExists(atPath: path)
+        guard exists else {
+            return KeyKeyCustomEnglishTranslationDiskState(
+                normalizedUtf8: "",
+                wordCount: 0,
+                candidateCount: 0,
+                fileExistsOnDisk: false
+            )
+        }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              case .success(let parsed) = parseCustomEnglishTranslationBytes(data) else {
+            return KeyKeyCustomEnglishTranslationDiskState(
+                normalizedUtf8: "",
+                wordCount: 0,
+                candidateCount: 0,
+                fileExistsOnDisk: true
+            )
+        }
+        return KeyKeyCustomEnglishTranslationDiskState(
+            normalizedUtf8: parsed.normalizedUtf8,
+            wordCount: parsed.wordCount,
+            candidateCount: parsed.candidateCount,
+            fileExistsOnDisk: true
+        )
+    }
+
+    public static func saveCustomEnglishTranslationAtomic(userDir: String, normalizedUtf8: String) throws {
+        let path = pathForCustomEnglishTranslation(userDir: userDir)
         let fm = FileManager.default
         if normalizedUtf8.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard fm.fileExists(atPath: path) else { return }

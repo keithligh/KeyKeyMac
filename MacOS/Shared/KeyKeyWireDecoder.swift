@@ -178,6 +178,7 @@ public struct KeyKeyStepSnapshot: Equatable {
     public var readingRangeUtf16: KeyKeyHighlightRange = KeyKeyHighlightRange(startUtf16: 0, lengthUtf16: 0)
     public var candidateInControl: Bool = true
     public var candidateHeader: String = ""
+    public var candidateAnnotations: [String] = []
 
     // Local macOS UI directives (not part of Rust wire payload)
     public var statusToastBody: String = ""
@@ -273,6 +274,13 @@ public struct KeyKeyStepSnapshot: Equatable {
         }
         if let header = r.readString() {
             s.candidateHeader = header
+        }
+        if let annCount = r.readU32() {
+            s.candidateAnnotations.reserveCapacity(Int(annCount))
+            for _ in 0..<annCount {
+                guard let ann = r.readString() else { break }
+                s.candidateAnnotations.append(ann)
+            }
         }
         return s
     }
