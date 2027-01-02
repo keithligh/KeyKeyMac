@@ -20,6 +20,9 @@ public final class KeyKeyInputController: IMKInputController {
     private var hasValidCaretRect: Bool = false
     private var lastCaretRect: NSRect = NSRect(x: 300, y: 400, width: 2, height: 18)
     internal var isSecureInputActive: () -> Bool = { IsSecureEventInputEnabled() }
+    public var platformDiagnostics = KeyKeyPlatformDiagnostics()
+    public var soundBeeping: KeyKeySoundBeeping = KeyKeySystemSoundBeep()
+    public var menuBadgeSupport = KeyKeyMenuBadgeSupport()
 
     private var appDelegate: KeyKeyAppDelegate? {
         return NSApp.delegate as? KeyKeyAppDelegate
@@ -437,10 +440,18 @@ public final class KeyKeyInputController: IMKInputController {
             app.toolTipAndToast.showStatusToast(text: snap.statusToastBody, caretRect: anchorRect, appearance: appearance)
         }
 
-        if snap.beep && appearance.playSoundOnTypingError {
-            NSSound.beep()
-        }
+        performErrorBeepIfNeeded(snapshotBeep: snap.beep, appearance: appearance)
         refreshFloatingBar()
+    }
+
+    internal func performErrorBeepIfNeeded(
+        snapshotBeep: Bool,
+        appearance: KeyKeyAppearanceSettings
+    ) {
+        guard snapshotBeep && appearance.playSoundOnTypingError else { return }
+        if !soundBeeping.beep() {
+            platformDiagnostics.record("Typing error beep unavailable; continuing without sound")
+        }
     }
 
     private func synchronizeMarkedTextForDisplayMode(
@@ -589,9 +600,11 @@ public final class KeyKeyInputController: IMKInputController {
             item.tag = tag
             item.representedObject = im.identifier
             item.state = (im.identifier == primary) ? .on : .off
-            if #available(macOS 14.0, *) {
-                item.badge = NSMenuItemBadge(string: KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName))
-            }
+            _ = menuBadgeSupport.applyBadge(
+                KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName),
+                to: item,
+                diagnostics: platformDiagnostics
+            )
             m.addItem(item)
         }
 

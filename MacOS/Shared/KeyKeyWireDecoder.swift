@@ -5,6 +5,20 @@ import KeyKeyEngineFFI
 
 // MARK: - Little-Endian Binary Wire Reader for Rust `KkBytes`
 
+/// Structural caps applied before allocation/indexing so malformed or hostile wire payloads cannot
+/// trigger unbounded memory or work. Payloads exceeding these limits are rejected as malformed
+/// (empty/default results) instead of partially committing bogus state. The valid wire format is
+/// unchanged.
+private enum KeyKeyWireLimits {
+    static let maxStringBytes = 4 * 1024 * 1024
+    static let maxHighlightRanges = 65_536
+    static let maxCandidates = 65_536
+    static let maxAllCandidates = 262_144
+    static let maxAnnotations = 65_536
+    static let maxInputMethods = 4_096
+    static let maxSymbolCategories = 8_192
+}
+
 public final class KeyKeyWireReader {
     private let raw: KkBytes
     private var pos: Int = 0
@@ -14,11 +28,32 @@ public final class KeyKeyWireReader {
     }
 
     deinit {
+        // `kk_bytes_free` is an independent FFI helper (allowlisted): it carries no shared
+        // handle state and needs no runtime lock. The reader takes ownership of the buffer copy
+        // it was initialized with and frees it exactly once here.
         kk_bytes_free(raw)
     }
 
+    /// Validated readable byte count; forged or inconsistent `KkBytes` metadata yields zero so
+    /// reads fail closed instead of dereferencing an invalid span.
+    private var validByteCount: Int {
+        guard raw.ptr != nil, raw.len > 0, raw.cap > 0, raw.len <= raw.cap else { return 0 }
+        return raw.len
+    }
+
+    fileprivate var hasRemainingBytes: Bool {
+        return pos >= 0 && pos < validByteCount
+    }
+
+    fileprivate var remainingBytes: Int {
+        let count = validByteCount
+        guard pos >= 0, pos < count else { return 0 }
+        return count - pos
+    }
+
     public func readU8() -> UInt8? {
-        guard let ptr = raw.ptr, pos < raw.len else { return nil }
+        let count = validByteCount
+        guard let ptr = raw.ptr, pos >= 0, pos < count else { return nil }
         let val = ptr[pos]
         pos += 1
         return val
@@ -30,7 +65,8 @@ public final class KeyKeyWireReader {
     }
 
     public func readU32() -> UInt32? {
-        guard let ptr = raw.ptr, pos <= raw.len, raw.len - pos >= 4 else { return nil }
+        let count = validByteCount
+        guard let ptr = raw.ptr, pos >= 0, pos <= count, count - pos >= 4 else { return nil }
         let b0 = UInt32(ptr[pos])
         let b1 = UInt32(ptr[pos + 1]) << 8
         let b2 = UInt32(ptr[pos + 2]) << 16
@@ -44,25 +80,32 @@ public final class KeyKeyWireReader {
         return Int32(bitPattern: u)
     }
 
-    public func readString() -> String? {
+    public func readString(maxBytes: Int? = nil) -> String? {
         guard let byteLenU32 = readU32() else { return nil }
         let byteLen = Int(byteLenU32)
-        guard pos <= raw.len, raw.len - pos >= byteLen else { return nil }
+        let limit = maxBytes ?? KeyKeyWireLimits.maxStringBytes
+        guard byteLen <= limit else { return nil }
+        let count = validByteCount
+        guard pos >= 0, pos <= count, count - pos >= byteLen else { return nil }
         if byteLen == 0 {
             return ""
         }
         guard let ptr = raw.ptr else { return nil }
         let buf = UnsafeBufferPointer(start: ptr.advanced(by: pos), count: byteLen)
+        guard let decoded = String(bytes: Array(buf), encoding: .utf8) else { return nil }
         pos += byteLen
-        return String(decoding: buf, as: UTF8.self)
+        return decoded
     }
 }
 
 public func kkConsumeBytesToString(_ raw: KkBytes) -> String {
+    // `kk_bytes_free` is an independent FFI helper (allowlisted): it is safe for null/zero and
+    // invalid structs and does not require a runtime lock. Free the owned buffer exactly once.
     defer { kk_bytes_free(raw) }
-    guard let ptr = raw.ptr, raw.len > 0 else { return "" }
+    guard let ptr = raw.ptr, raw.len > 0, raw.cap > 0, raw.len <= raw.cap else { return "" }
+    guard raw.len <= KeyKeyWireLimits.maxStringBytes else { return "" }
     let buf = UnsafeBufferPointer(start: ptr, count: raw.len)
-    return String(decoding: buf, as: UTF8.self)
+    return String(bytes: Array(buf), encoding: .utf8) ?? ""
 }
 
 // MARK: - Decoded FFI Models
@@ -97,8 +140,11 @@ public struct KeyKeyAppearanceSettings: Equatable {
 
     public init() {}
 
+    /// Transactional decode: any truncated field, invalid UTF-8, oversized string, or trailing
+    /// garbage rejects the whole payload and returns default settings. Clean EOF at an optional
+    /// trailing-field boundary keeps the defaults for the not-yet-present fields (shorter
+    /// payloads remain readable).
     public static func decode(_ raw: KkBytes) -> KeyKeyAppearanceSettings {
-        var app = KeyKeyAppearanceSettings()
         let r = KeyKeyWireReader(raw)
         guard
             let horiz = r.readBool(),
@@ -111,8 +157,9 @@ public struct KeyKeyAppearanceSettings: Equatable {
             let scToggle = r.readString(),
             let uiLang = r.readString()
         else {
-            return app
+            return KeyKeyAppearanceSettings()
         }
+        var app = KeyKeyAppearanceSettings()
         app.horizontalCandidatePanel = horiz
         app.themeMode = theme
         app.candidateFontSize = Int(fontSize)
@@ -123,25 +170,74 @@ public struct KeyKeyAppearanceSettings: Equatable {
         app.chineseConverterToggleKey = scToggle
         app.uiLanguage = uiLang
 
-        if let v = r.readBool() { app.toggleInputMethodWithCtrlBackslash = v }
-        if let v = r.readString() { app.repeatLastCommitTextKey = v }
-        if let v = r.readString() { app.oneKeyTrigger = v }
-        if let v = r.readBool() { app.playSoundOnTypingError = v }
-        if let v = r.readBool() { app.showFloatingBar = v }
-        if let v = r.readBool() { app.floatingBarMiniMode = v }
-        if let x = r.readI32(), let y = r.readI32() {
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.toggleInputMethodWithCtrlBackslash = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readString() else { return KeyKeyAppearanceSettings() }
+            app.repeatLastCommitTextKey = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readString() else { return KeyKeyAppearanceSettings() }
+            app.oneKeyTrigger = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.playSoundOnTypingError = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.showFloatingBar = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.floatingBarMiniMode = v
+        }
+        if r.hasRemainingBytes {
+            guard let x = r.readI32(), let y = r.readI32() else { return KeyKeyAppearanceSettings() }
             app.floatingBarPosX = Int(x)
             app.floatingBarPosY = Int(y)
         }
-        if let v = r.readBool() { app.transparentStatusBar = v }
-        if let v = r.readBool() { app.useFloatingInputBuffer = v }
-        if let v = r.readBool() { app.keyboardFollowCursor = v }
-        if let v = r.readString() { app.highlightColor = v }
-        if let v = r.readString() { app.backgroundColor = v }
-        if let v = r.readString() { app.textColor = v }
-        if let v = r.readI32() { app.lastSymbolTablePage = max(0, Int(v)) }
-        if let v = r.readBool() { app.commitRawAsciiOnShiftToggle = v }
-        if let v = r.readBool() { app.toggleFullWidthWithShiftSpace = v }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.transparentStatusBar = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.useFloatingInputBuffer = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.keyboardFollowCursor = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readString() else { return KeyKeyAppearanceSettings() }
+            app.highlightColor = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readString() else { return KeyKeyAppearanceSettings() }
+            app.backgroundColor = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readString() else { return KeyKeyAppearanceSettings() }
+            app.textColor = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readI32() else { return KeyKeyAppearanceSettings() }
+            app.lastSymbolTablePage = max(0, Int(v))
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.commitRawAsciiOnShiftToggle = v
+        }
+        if r.hasRemainingBytes {
+            guard let v = r.readBool() else { return KeyKeyAppearanceSettings() }
+            app.toggleFullWidthWithShiftSpace = v
+        }
+        if r.hasRemainingBytes {
+            return KeyKeyAppearanceSettings()
+        }
         return app
     }
 }
@@ -204,8 +300,9 @@ public struct KeyKeyStepSnapshot: Equatable {
 
     public init() {}
 
+    /// Transactional decode: a malformed/truncated/corrupt payload returns the empty default
+    /// snapshot (`hasEngineOrUIEffects == false`) and never partially commits text or candidates.
     public static func decode(_ raw: KkBytes) -> KeyKeyStepSnapshot {
-        var s = KeyKeyStepSnapshot()
         let r = KeyKeyWireReader(raw)
         guard
             let handled = r.readBool(),
@@ -214,21 +311,19 @@ public struct KeyKeyStepSnapshot: Equatable {
             let committed = r.readString(),
             let composing = r.readString(),
             let cursorU32 = r.readU32(),
-            let hlCount = r.readU32()
+            let hlCountU32 = r.readU32()
         else {
-            return s
+            return KeyKeyStepSnapshot()
         }
-        s.handled = handled
-        s.stateChanged = stateChanged
-        s.beep = beep
-        s.committedText = committed
-        s.composingText = composing
-        s.cursorIndexUtf16 = Int(cursorU32)
-
-        s.solidHighlightRanges.reserveCapacity(Int(hlCount))
+        let hlCount = Int(hlCountU32)
+        guard hlCount <= KeyKeyWireLimits.maxHighlightRanges, hlCount <= r.remainingBytes / 8 else {
+            return KeyKeyStepSnapshot()
+        }
+        var highlightRanges: [KeyKeyHighlightRange] = []
+        highlightRanges.reserveCapacity(hlCount)
         for _ in 0..<hlCount {
-            guard let st = r.readU32(), let ln = r.readU32() else { return s }
-            s.solidHighlightRanges.append(KeyKeyHighlightRange(startUtf16: Int(st), lengthUtf16: Int(ln)))
+            guard let st = r.readU32(), let ln = r.readU32() else { return KeyKeyStepSnapshot() }
+            highlightRanges.append(KeyKeyHighlightRange(startUtf16: Int(st), lengthUtf16: Int(ln)))
         }
 
         guard
@@ -238,52 +333,97 @@ public struct KeyKeyStepSnapshot: Equatable {
             let curPage = r.readU32(),
             let pageCnt = r.readU32(),
             let perPage = r.readU32(),
-            let candCount = r.readU32()
+            let candCountU32 = r.readU32()
         else {
-            return s
+            return KeyKeyStepSnapshot()
         }
+        let candCount = Int(candCountU32)
+        guard candCount <= KeyKeyWireLimits.maxCandidates, candCount <= r.remainingBytes / 4 else {
+            return KeyKeyStepSnapshot()
+        }
+        var candidates: [String] = []
+        candidates.reserveCapacity(candCount)
+        for _ in 0..<candCount {
+            guard let item = r.readString() else { return KeyKeyStepSnapshot() }
+            candidates.append(item)
+        }
+
+        guard let allCountU32 = r.readU32() else { return KeyKeyStepSnapshot() }
+        let allCount = Int(allCountU32)
+        guard allCount <= KeyKeyWireLimits.maxAllCandidates, allCount <= r.remainingBytes / 4 else {
+            return KeyKeyStepSnapshot()
+        }
+        var allCandidates: [String] = []
+        allCandidates.reserveCapacity(allCount)
+        for _ in 0..<allCount {
+            guard let item = r.readString() else { return KeyKeyStepSnapshot() }
+            allCandidates.append(item)
+        }
+
+        var selectionKeys: [Character] = []
+        if r.hasRemainingBytes {
+            guard let selKeysStr = r.readString() else { return KeyKeyStepSnapshot() }
+            selectionKeys = Array(selKeysStr)
+        }
+        var toolTipText = ""
+        if r.hasRemainingBytes {
+            guard let tip = r.readString() else { return KeyKeyStepSnapshot() }
+            toolTipText = tip
+        }
+        var readingRange = KeyKeyHighlightRange(startUtf16: 0, lengthUtf16: 0)
+        if r.hasRemainingBytes {
+            guard let rStart = r.readU32(), let rLen = r.readU32() else { return KeyKeyStepSnapshot() }
+            readingRange = KeyKeyHighlightRange(startUtf16: Int(rStart), lengthUtf16: Int(rLen))
+        }
+        var candidateInControl = true
+        if r.hasRemainingBytes {
+            guard let inCtrl = r.readBool() else { return KeyKeyStepSnapshot() }
+            candidateInControl = inCtrl
+        }
+        var candidateHeader = ""
+        if r.hasRemainingBytes {
+            guard let header = r.readString() else { return KeyKeyStepSnapshot() }
+            candidateHeader = header
+        }
+        var candidateAnnotations: [String] = []
+        if r.hasRemainingBytes {
+            guard let annCountU32 = r.readU32() else { return KeyKeyStepSnapshot() }
+            let annCount = Int(annCountU32)
+            guard annCount <= KeyKeyWireLimits.maxAnnotations, annCount <= r.remainingBytes / 4 else {
+                return KeyKeyStepSnapshot()
+            }
+            candidateAnnotations.reserveCapacity(annCount)
+            for _ in 0..<annCount {
+                guard let ann = r.readString() else { return KeyKeyStepSnapshot() }
+                candidateAnnotations.append(ann)
+            }
+        }
+        if r.hasRemainingBytes {
+            return KeyKeyStepSnapshot()
+        }
+
+        var s = KeyKeyStepSnapshot()
+        s.handled = handled
+        s.stateChanged = stateChanged
+        s.beep = beep
+        s.committedText = committed
+        s.composingText = composing
+        s.cursorIndexUtf16 = Int(cursorU32)
+        s.solidHighlightRanges = highlightRanges
         s.candidateVisible = candVis
         s.candidateHorizontal = candHoriz
         s.highlightedCandidateIndex = Int(hlIdx)
         s.currentPage = Int(curPage)
         s.pageCount = Int(pageCnt)
         s.candidatesPerPage = perPage > 0 ? Int(perPage) : 10
-
-        s.candidates.reserveCapacity(Int(candCount))
-        for _ in 0..<candCount {
-            guard let item = r.readString() else { return s }
-            s.candidates.append(item)
-        }
-
-        guard let allCount = r.readU32() else { return s }
-        s.allCandidates.reserveCapacity(Int(allCount))
-        for _ in 0..<allCount {
-            guard let item = r.readString() else { return s }
-            s.allCandidates.append(item)
-        }
-
-        if let selKeysStr = r.readString() {
-            s.selectionKeys = Array(selKeysStr)
-        }
-        if let tip = r.readString() {
-            s.toolTipText = tip
-        }
-        if let rStart = r.readU32(), let rLen = r.readU32() {
-            s.readingRangeUtf16 = KeyKeyHighlightRange(startUtf16: Int(rStart), lengthUtf16: Int(rLen))
-        }
-        if let inCtrl = r.readBool() {
-            s.candidateInControl = inCtrl
-        }
-        if let header = r.readString() {
-            s.candidateHeader = header
-        }
-        if let annCount = r.readU32() {
-            s.candidateAnnotations.reserveCapacity(Int(annCount))
-            for _ in 0..<annCount {
-                guard let ann = r.readString() else { break }
-                s.candidateAnnotations.append(ann)
-            }
-        }
+        s.candidates = candidates
+        s.allCandidates = allCandidates
+        s.selectionKeys = selectionKeys
+        s.toolTipText = toolTipText
+        s.readingRangeUtf16 = readingRange
+        s.candidateInControl = candidateInControl
+        s.candidateHeader = candidateHeader
+        s.candidateAnnotations = candidateAnnotations
         return s
     }
 }
@@ -302,15 +442,18 @@ public struct KeyKeyInputMethodInfo: Equatable, Identifiable {
 
     public static func decodeList(_ raw: KkBytes) -> [KeyKeyInputMethodInfo] {
         let r = KeyKeyWireReader(raw)
-        guard let count = r.readU32() else { return [] }
+        guard let countU32 = r.readU32() else { return [] }
+        let count = Int(countU32)
+        guard count <= KeyKeyWireLimits.maxInputMethods, count <= r.remainingBytes / 9 else { return [] }
         var out: [KeyKeyInputMethodInfo] = []
-        out.reserveCapacity(Int(count))
+        out.reserveCapacity(count)
         for _ in 0..<count {
             guard let id = r.readString(), let name = r.readString(), let sup = r.readBool() else {
-                break
+                return []
             }
             out.append(KeyKeyInputMethodInfo(identifier: id, localizedName: name, suppressed: sup))
         }
+        guard !r.hasRemainingBytes else { return [] }
         return out
     }
 }
@@ -330,24 +473,36 @@ public struct KeyKeySymbolCategory: Equatable {
 
     public static func decodeList(_ raw: KkBytes) -> [KeyKeySymbolCategory] {
         let r = KeyKeyWireReader(raw)
-        guard let catCount = r.readU32() else { return [] }
+        guard let catCountU32 = r.readU32() else { return [] }
+        let catCount = Int(catCountU32)
+        guard catCount <= KeyKeyWireLimits.maxSymbolCategories, catCount <= r.remainingBytes / 9 else {
+            return []
+        }
         var out: [KeyKeySymbolCategory] = []
-        out.reserveCapacity(Int(catCount))
+        out.reserveCapacity(catCount)
         for _ in 0..<catCount {
-            guard let name = r.readString(), let isBtn = r.readBool(), let itemCount = r.readU32() else {
-                break
+            guard let name = r.readString(), let isBtn = r.readBool(), let itemCountU32 = r.readU32() else {
+                return []
+            }
+            let itemCount = Int(itemCountU32)
+            // The producer can emit arbitrarily many nonempty lines for a custom category;
+            // bound by available payload bytes instead of a fixed item-count cap that would
+            // hide the entire category list.
+            guard itemCount <= r.remainingBytes / 8 else {
+                return []
             }
             var items: [String] = []
             var labels: [String] = []
-            items.reserveCapacity(Int(itemCount))
-            labels.reserveCapacity(Int(itemCount))
+            items.reserveCapacity(itemCount)
+            labels.reserveCapacity(itemCount)
             for _ in 0..<itemCount {
-                guard let item = r.readString(), let label = r.readString() else { break }
+                guard let item = r.readString(), let label = r.readString() else { return [] }
                 items.append(item)
                 labels.append(label)
             }
             out.append(KeyKeySymbolCategory(name: name, isButtonList: isBtn, items: items, labels: labels))
         }
+        guard !r.hasRemainingBytes else { return [] }
         return out
     }
 }
@@ -364,19 +519,30 @@ public struct KeyKeyPhraseRow: Equatable, Identifiable {
 
     public static func decodeSingle(_ raw: KkBytes) -> KeyKeyPhraseRow? {
         let r = KeyKeyWireReader(raw)
-        guard let phrase = r.readString(), let reading = r.readString() else { return nil }
+        // Phrase strings are bounded by the remaining payload bytes rather than the generic
+        // 4 MiB string cap: one unusual imported phrase must not hide the whole phrase list.
+        guard let phrase = r.readString(maxBytes: r.remainingBytes),
+              let reading = r.readString(maxBytes: r.remainingBytes) else { return nil }
+        guard !r.hasRemainingBytes else { return nil }
         return KeyKeyPhraseRow(phrase: phrase, reading: reading)
     }
 
     public static func decodeList(_ raw: KkBytes) -> [KeyKeyPhraseRow] {
         let r = KeyKeyWireReader(raw)
-        guard let count = r.readU32() else { return [] }
+        guard let countU32 = r.readU32() else { return [] }
+        let count = Int(countU32)
+        // No artificial row-count cap: the producer can legitimately store more than
+        // 262,144 phrases. The remaining-byte bound still rejects impossible counts before
+        // allocation (each row requires two 4-byte string lengths minimum).
+        guard count <= r.remainingBytes / 8 else { return [] }
         var out: [KeyKeyPhraseRow] = []
-        out.reserveCapacity(Int(count))
+        out.reserveCapacity(count)
         for _ in 0..<count {
-            guard let p = r.readString(), let rd = r.readString() else { break }
+            guard let p = r.readString(maxBytes: r.remainingBytes),
+                  let rd = r.readString(maxBytes: r.remainingBytes) else { return [] }
             out.append(KeyKeyPhraseRow(phrase: p, reading: rd))
         }
+        guard !r.hasRemainingBytes else { return [] }
         return out
     }
 }

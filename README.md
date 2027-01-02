@@ -129,7 +129,7 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 
 ### 更新與乾淨解除安裝
 
-- **應用程式內手動檢查更新：** 點按浮動語言列 `⚙`（或選單列輸入法選單）→ **檢查更新…**，或前往 **偏好設定 → 關於 → 立即檢查更新**。`KeyKeyPreferences.app` 僅於您主動點按時透過 HTTPS 查詢 GitHub Releases，並於開啟安裝包前嚴格驗證 `SHA256SUMS.txt`；升級完整保留 `~/Library/Application Support/KeyKey`。
+- **應用程式內手動檢查更新：** 點按浮動語言列 `⚙`（或選單列輸入法選單）→ **檢查更新…**，或前往 **偏好設定 → 關於 → 立即檢查更新**。`KeyKeyPreferences.app` 僅於您主動點按時透過 HTTPS 查詢 GitHub Releases；建置時固定發佈通道（`Tools/release-channel.conf`），專案簽署模式會先驗證分離式 Ed25519 `KeyKeyMac-UpdateAuth.json` 聲明（公鑰固定於建置設定，1–2 把金鑰支援分階段輪換），再嚴格核對 `SHA256SUMS.txt`、通道/tag/版本/安裝檔名稱與 SHA-256 摘要後才暫存，且須明確點按「開啟安裝檔」才會開啟。未設定公鑰的 `unsigned-unkeyed` 建置會誠實拒絕未驗證更新，絕不退回只靠校驗碼，並引導手動核對 `SHA256SUMS.txt` 或由原始碼建置；密鑰保管、簽署與輪換見 [`docs/KEY_CUSTODY.md`](docs/KEY_CUSTODY.md)。升級完整保留 `~/Library/Application Support/KeyKey`（應用程式管理的資料為 `0700` 目錄／`0600` 檔案，含 SQLite 附屬檔）。
 - **零殘留解除安裝：** 雙擊 `.dmg` 內的 **`Uninstall KeyKeyMac.command`**（或執行 `"./Packaging/macOS/Uninstall KeyKeyMac.command"`），即可自動停用並移除 `KeyKey.app` 與安裝收據，並預設安全保留 `~/Library/Application Support/KeyKey` 個人詞庫與自訂 `.cin` 表格（可於提示時選擇一併清除或加上 `--purge-user-data`）。
 
 ---
@@ -246,14 +246,15 @@ KeyKeyMac 繼續堅持以 **智慧粵語（新耶魯 `NewYale`）** 作為預設
 
 1. **零外部套件純 Rust 核心（`EngineRust/`）：** 編譯為通用靜態函式庫（`libkeykey_engine.a`，零外部 Cargo crate），透過 `macos_ffi.rs` 直接銜接 macOS 內建 `libsqlite3.dylib`、POSIX `mmap` 與 `CoreFoundation`（`CFStringNormalize` NFC 與 CP950/Big5-HKSCS）。
 2. **零拷貝 `KeyKeyLexicon.klm`（`"KKLM2026"` v2）：** 唯讀 POSIX `mmap` 映射與 FNV-1a 完整性校驗，實現低於 1 毫秒冷啟動。
-3. **嚴格離線 `InputMethodKit` 防火牆：** `KeyKey.app/Contents/MacOS/KeyKey` 零網路函式庫符號（編譯期 `nm -u` 強制核驗）；手動更新檢查與強制 `SHA256SUMS.txt` 校驗僅於獨立的 `KeyKeyPreferences.app` 內按需執行。
+3. **嚴格離線 `InputMethodKit` 防火牆：** `KeyKey.app/Contents/MacOS/KeyKey` 零網路函式庫符號（編譯期 `nm -u` 強制核驗）；手動更新檢查與專案簽署 Ed25519 真實性 + `SHA256SUMS.txt` 校驗僅於獨立的 `KeyKeyPreferences.app` 內按需執行。
 
 ---
 
 ## 私隱保障與開源詞庫授權
 
 - **輸入法引擎 100% 完全離線：** `KeyKey.app` 不含任何網路程式碼，亦不開啟任何網路連線；您的打字內容與個人詞庫絕不離開本機。
-- **僅於主動點按時檢查更新：** `KeyKeyPreferences.app` 啟動及背景零聯網，僅在您點按「立即檢查更新」時透過 HTTPS 連線至 GitHub Releases 並嚴格核對 `SHA256SUMS.txt`。
+- **僅於主動點按時檢查更新：** `KeyKeyPreferences.app` 啟動及背景零聯網，僅在您點按「立即檢查更新」時透過 HTTPS 連線至建置時固定的 GitHub 發佈通道並核對 Ed25519 聲明（專案簽署模式）與 `SHA256SUMS.txt`；預設 `unsigned-unkeyed` 建置在連網前即拒絕未驗證更新。
+- **僅限擁有者的本機資料：** 應用程式管理之 `~/Library/Application Support/KeyKey` 使用 `0700` 目錄與 `0600` 檔案（含 SQLite `-wal`/`-shm`/`-journal`/`.epoch` 附屬檔），啟動時執行有界限、非破壞性遷移並誠實回報 ACL／不可寫入等殘餘限制；解除安裝預設保留資料，僅在明確要求（`--purge-user-data`）時清除。
 - **27 個寬鬆授權語料防火牆（11 個上游來源，`Tools/BuildDatabase.py`）：** 僅採用 `MIT`、`CC0-1.0`、`CC-BY-4.0`、`Apache-2.0` 與 `Unicode-3.0` 資料集（嚴格排除 `GPL`/`LGPL`/`CC-BY-SA`/`ODbL`/`NC`/`BSD-3-Clause`）。完整授權與校驗紀錄見 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)、`.pkg` 授權頁面及 **偏好設定 → 關於 → 檢視授權與鳴謝…**。
 
 ---

@@ -129,7 +129,7 @@ While KeyKeyMac remains Cantonese-first with **Smart Cantonese (`NewYale`)** unt
 
 ### How to Update & Clean Uninstall
 
-- **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked, strictly verifies `SHA256SUMS.txt` before opening the installer, and preserves 100% of `~/Library/Application Support/KeyKey`.
+- **In-App Update Check:** Click `⚙` on the Floating Status Bar (or the menu bar Input Menu) → **Check for Updates…**, or open **Preferences → About → Check for Updates**. `KeyKeyPreferences.app` queries GitHub Releases over HTTPS only when clicked against the build-time pinned channel (`Tools/release-channel.conf`); project-signed builds first verify the detached Ed25519 `KeyKeyMac-UpdateAuth.json` statement (public keys pinned at build time, 1–2 keys for staged rotation), then strictly enforce `SHA256SUMS.txt`, channel/tag/version/installer-name, and SHA-256 bindings before staging, and require an explicit **Open Installer** click. Builds without a pinned key (`unsigned-unkeyed`) refuse unverified updates honestly instead of falling back to checksum-only trust and direct users to manual `SHA256SUMS.txt` verification or building from source; key custody, signing, and rotation are in [`docs/KEY_CUSTODY.md`](docs/KEY_CUSTODY.md). Upgrades preserve 100% of `~/Library/Application Support/KeyKey` (app-managed data uses `0700` directories / `0600` files including SQLite sidecars).
 - **Clean Uninstall:** Double-click **`Uninstall KeyKeyMac.command`** inside the `.dmg` (or run `"./Packaging/macOS/Uninstall KeyKeyMac.command"`). It unregisters `KeyKey` from Carbon Text Input Sources, removes `~/Library/Input Methods/KeyKey.app` (and any legacy `/Library/Input Methods/KeyKey.app`), forgets the installer receipt, and preserves `~/Library/Application Support/KeyKey` by default unless you confirm deletion (or pass `--purge-user-data`).
 
 ---
@@ -246,14 +246,15 @@ Every screenshot below is captured directly from KeyKeyMac's production **AppKit
 
 1. **Zero-Crate Pure-Rust Linguistic Core (`EngineRust/`):** Memory-safe pure-Rust static library (`libkeykey_engine.a`, `0` external Cargo crates) compiled Universal (`aarch64-apple-darwin` + `x86_64-apple-darwin`), using `macos_ffi.rs` backed exclusively by macOS inbox `libsqlite3.dylib`, POSIX `mmap`, and `CoreFoundation` (`CFStringNormalize` NFC & CP950/Big5-HKSCS).
 2. **Zero-Copy `KeyKeyLexicon.klm` (`"KKLM2026"` v2):** Read-only POSIX `mmap` with FNV-1a integrity verification and sub-millisecond cold start.
-3. **Strict Offline `InputMethodKit` Firewall:** `KeyKey.app/Contents/MacOS/KeyKey` links zero networking frameworks (`0` `URLSession`/`CFNetwork` symbols verified at build time). Manual HTTPS update checks with mandatory `CryptoKit.SHA256` verification against `SHA256SUMS.txt` live exclusively in the separate `KeyKeyPreferences.app`.
+3. **Strict Offline `InputMethodKit` Firewall:** `KeyKey.app/Contents/MacOS/KeyKey` links zero networking frameworks (`0` `URLSession`/`CFNetwork` symbols verified at build time). Manual HTTPS update checks with project-signed Ed25519 authenticity + mandatory `CryptoKit.SHA256` verification against `SHA256SUMS.txt` live exclusively in the separate `KeyKeyPreferences.app`.
 
 ---
 
 ## Privacy and Clean-Room MIT Licensing
 
 - **100% Offline IME Process:** `KeyKey.app` contains zero networking code and opens zero sockets. Your keystrokes and personal phrases never leave your Mac.
-- **User-Initiated Update Checks Only:** `KeyKeyPreferences.app` makes zero startup or background network requests; it checks GitHub Releases strictly when you click **Check for Updates**, with a GitHub HTTPS redirect allowlist and mandatory `SHA256SUMS.txt` verification.
+- **User-Initiated Update Checks Only:** `KeyKeyPreferences.app` makes zero startup or background network requests; it checks the build-time pinned GitHub release channel strictly when you click **Check for Updates**, verifying the Ed25519 statement (project-signed mode) and `SHA256SUMS.txt`; default `unsigned-unkeyed` builds refuse unverified updates before any network access.
+- **Owner-Only Local User Data:** App-managed `~/Library/Application Support/KeyKey` uses `0700` directories and `0600` files (including SQLite `-wal`/`-shm`/`-journal`/`.epoch` sidecars), with a bounded non-destructive startup migration that honestly reports residual ACL/unwritable limitations; the uninstaller preserves data by default and purges only on explicit request (`--purge-user-data`).
 - **Permissive 27-Artifact Corpus Firewall (11 Upstream Sources, `Tools/BuildDatabase.py`):** Uses strictly permissive datasets (`MIT`, `CC0-1.0`, `CC-BY-4.0`, `Apache-2.0`, `Unicode-3.0`; zero `GPL`/`LGPL`/`CC-BY-SA`/`ODbL`/`NC`/`BSD-3-Clause`). Full attributions and pinned SHAs ship in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), inside the `.pkg` License screen, and inside **Preferences → About → View Notices…**.
 
 ---

@@ -4,17 +4,30 @@ set -u
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
 
-STAGING_DIR="/Library/Application Support/KeyKeyMac"
+# Production defaults are fixed system/app paths; KEYKEY_* overrides exist only so
+# isolated fixture tests can point the same logic at temporary stubs and directories.
+STAGING_DIR="${KEYKEY_STAGING_DIR:-/Library/Application Support/KeyKeyMac}"
 STAGING_TGZ="$STAGING_DIR/KeyKey.app.tgz"
+EXPECTED_SIGNING_CLASS_FILE="${KEYKEY_EXPECTED_SIGNING_CLASS_FILE:-$STAGING_DIR/expected-signing-class.txt}"
 LEGACY_SYS_APP="/Library/Input Methods/KeyKey.app"
 KEYKEY_BUNDLE_ID="com.keithli.inputmethod.KeyKey"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+TAR_BIN="${KEYKEY_TAR_BIN:-/usr/bin/tar}"
+PLUTIL_BIN="${KEYKEY_PLUTIL_BIN:-/usr/bin/plutil}"
+CODESIGN_BIN="${KEYKEY_CODESIGN_BIN:-/usr/bin/codesign}"
+XATTR_BIN="${KEYKEY_XATTR_BIN:-/usr/bin/xattr}"
+
+MAX_ARCHIVE_ENTRIES=50000
+MAX_ENTRY_SIZE=2147483648
+MAX_TOTAL_SIZE=4294967296
+MAX_PATH_LENGTH=4096
+MAX_ARCHIVE_BYTES=4294967296
 
 log_info() { echo "[KeyKeyMac postinstall] $*"; }
 log_error() { echo "[KeyKeyMac postinstall] ERROR: $*" >&2; }
 
 # Apple-signed Sealed System Volume /usr/bin/perl POSIX privilege drop.
-# Avoids sudoers/PAM failures in non-TTY root package scripts and requires no Xcode CLT.
+# Avoids privileged-helper/PAM failures in non-TTY root package scripts and requires no Xcode CLT.
 PERL_EXEC_AS_USER='
 use strict;
 use warnings;
@@ -124,10 +137,13 @@ use strict;
 use warnings;
 use Errno qw(EXDEV ENOTSUP EINVAL EPERM EACCES);
 
-my ($staged, $target) = @ARGV;
-die "usage: staged target\n" unless defined($staged) && defined($target);
+my ($staged, $target, $backup) = @ARGV;
+die "usage: staged target backup\n" unless defined($staged) && defined($target) && defined($backup);
 $staged =~ s|/+$||;
 $target =~ s|/+$||;
+$backup =~ s|/+$||;
+die "invalid backup path: $backup\n" if $backup eq "" || $backup eq $target || $backup eq $staged;
+die "backup path already exists: $backup\n" if -e $backup || -l $backup;
 
 my @sst = lstat($staged);
 die "staged bundle missing or symlink: $staged\n" unless @sst && -d _ && !-l _;
@@ -140,6 +156,16 @@ if (@tst) {
     my $s_path = "$staged";
     my $t_path = "$target";
     if (syscall(488, -2, $s_path, -2, $t_path, 2) == 0) {
+        # Previous bundle now sits at $staged; retain it for post-deploy verification/rollback.
+        if (!CORE::rename($staged, $backup)) {
+            my $re = $!;
+            if (syscall(488, -2, $s_path, -2, $t_path, 2) == 0) {
+                die "retaining previous bundle failed (rollback restored previous bundle): $re\n";
+            }
+            my $rollback_err = 0 + $!;
+            print STDERR "ROLLBACK_FAILED: previous bundle preserved at $staged (reverse swap errno=$rollback_err): $re\n";
+            exit 97;
+        }
         exit 0;
     }
     my $swap_err = 0 + $!;
@@ -157,7 +183,18 @@ if (@tst) {
     my $sb_path = "$sib";
     my $tb_path = "$target";
     if (syscall(488, -2, $sb_path, -2, $tb_path, 2) == 0) {
-        system("/bin/rm", "-rf", $sib);
+        # Previous bundle now sits at $sib; retain it at the backup path.
+        if (!CORE::rename($sib, $backup)) {
+            my $re = $!;
+            if (syscall(488, -2, $sb_path, -2, $tb_path, 2) == 0) {
+                system("/bin/rm", "-rf", $sib);
+                die "retaining previous bundle failed (rollback restored previous bundle): $re\n";
+            }
+            my $rollback_err = 0 + $!;
+            # Rollback failed too: $sib still holds the previous bundle; preserve it.
+            print STDERR "ROLLBACK_FAILED: previous bundle preserved at $sib (reverse swap errno=$rollback_err): $re\n";
+            exit 97;
+        }
         exit 0;
     }
     my $sib_err = 0 + $!;
@@ -170,11 +207,27 @@ if (@tst) {
         }
         if (!CORE::rename($sib, $target)) {
             my $re = $!;
-            CORE::rename($bak, $target);
+            if (CORE::rename($bak, $target)) {
+                system("/bin/rm", "-rf", $sib);
+                die "install rename failed (restored previous bundle): $re\n";
+            }
+            my $rollback_err = 0 + $!;
             system("/bin/rm", "-rf", $sib);
-            die "install rename failed (restored previous bundle): $re\n";
+            print STDERR "ROLLBACK_FAILED: previous bundle preserved at $bak (restore rename errno=$rollback_err): $re\n";
+            exit 97;
         }
-        system("/bin/rm", "-rf", $bak);
+        # Previous bundle now sits at $bak; move it to the retained backup path.
+        if (!CORE::rename($bak, $backup)) {
+            my $re = $!;
+            my $trash = "$parent/.KeyKey.failednew.$$." . int(rand(1000000));
+            if (CORE::rename($target, $trash) && CORE::rename($bak, $target)) {
+                system("/bin/rm", "-rf", $trash);
+                die "retaining previous bundle failed (rollback restored previous bundle): $re\n";
+            }
+            my $rollback_err = 0 + $!;
+            print STDERR "ROLLBACK_FAILED: previous bundle preserved at $bak (rollback errno=$rollback_err): $re\n";
+            exit 97;
+        }
         exit 0;
     }
 
@@ -200,6 +253,216 @@ if ($rename_err == EXDEV) {
     exit 0;
 }
 die "fresh rename failed (errno=$rename_err): $!\n";
+'
+
+# Restores the pre-deployment state after post-deploy verification failure. When a backup
+# exists it is swapped back into place (previous bundle restored); when absent (fresh install)
+# the unverified new bundle is removed to restore absence. Never deletes the retained backup
+# until the previous bundle is safely restored.
+PERL_RESTORE_BUNDLE='
+use strict;
+use warnings;
+
+my ($target, $backup) = @ARGV;
+die "usage: target backup\n" unless defined($target) && defined($backup);
+$target =~ s|/+$||;
+$backup =~ s|/+$||;
+
+my @bst = lstat($backup);
+if (!@bst) {
+    my $rc = system("/bin/rm", "-rf", $target);
+    die "failed to remove unverified fresh bundle: rc=$rc\n" if $rc != 0;
+    exit 0;
+}
+die "backup must be a real directory: $backup\n" unless -d _ && !-l _;
+my ($parent) = ($target =~ m|\A(.*)/[^/]+\z|);
+die "invalid target path: $target\n" unless defined($parent) && $parent ne "";
+
+my $b_path = "$backup";
+my $t_path = "$target";
+my @tst = lstat($target);
+if (@tst && syscall(488, -2, $b_path, -2, $t_path, 2) == 0) {
+    system("/bin/rm", "-rf", $backup);
+    exit 0;
+}
+my $trash = "$parent/.KeyKey.failed.$$." . int(rand(1000000));
+if (@tst) {
+    if (!CORE::rename($target, $trash)) {
+        die "failed to move unverified bundle aside: $!\n";
+    }
+}
+if (!CORE::rename($backup, $target)) {
+    my $re = $!;
+    CORE::rename($trash, $target) if @tst;
+    die "failed to restore previous bundle: $re\n";
+}
+system("/bin/rm", "-rf", $trash) if @tst;
+exit 0;
+'
+
+# Archive entry whitelist validator. Reads `tar -tvzf` output from stdin and accepts only
+# regular files and directories rooted at KeyKey.app/ with no absolute or traversal paths,
+# no links/devices/FIFOs, and bounded count/size/length.
+PERL_VALIDATE_ARCHIVE='
+use strict;
+use warnings;
+
+my ($max_entries, $max_entry_size, $max_total_size, $max_path_len) = @ARGV;
+die "invalid archive validator limits\n"
+    unless defined($max_entries) && $max_entries =~ /\A\d+\z/
+        && defined($max_entry_size) && $max_entry_size =~ /\A\d+\z/
+        && defined($max_total_size) && $max_total_size =~ /\A\d+\z/
+        && defined($max_path_len) && $max_path_len =~ /\A\d+\z/;
+
+my $count = 0;
+my $total = 0;
+while (my $line = <STDIN>) {
+    chomp $line;
+    $line =~ s/\r\z//;
+    die "unparsable archive listing entry\n"
+        unless $line =~ /\A(\S{10})\s+(\d+)\s+\S+\s+\S+\s+(\d+(?:,\s*\d+)?)\s+\S+\s+\S+\s+\S+\s+(.*)\z/;
+    my ($mode, $links, $size, $name) = ($1, $2, $3, $4);
+    my $type = substr($mode, 0, 1);
+    die "rejected archive entry type ($type): $name\n" unless $type eq "-" || $type eq "d";
+    die "invalid archive entry name\n"
+        if $name eq "" || length($name) > $max_path_len || $name =~ /[\r\n\0]/;
+    die "rejected absolute archive path: $name\n" if $name =~ m{\A/};
+    my @parts = split(m{/}, $name, -1);
+    pop @parts if $type eq "d" && @parts && $parts[-1] eq "";
+    for my $part (@parts) {
+        die "rejected empty path component: $name\n" if $part eq "";
+        die "rejected traversal path component: $name\n" if $part eq "." || $part eq "..";
+    }
+    die "rejected unexpected top-level archive entry: $name\n"
+        unless @parts && $parts[0] eq "KeyKey.app";
+    die "rejected unexpected top-level archive entry: $name\n"
+        if @parts == 1 && $type ne "d";
+    $count++;
+    die "archive entry count exceeds limit $max_entries\n" if $count > $max_entries;
+    if ($type eq "-") {
+        die "archive entry size exceeds limit: $name\n" if $size > $max_entry_size;
+        $total += $size;
+        die "archive total size exceeds limit\n" if $total > $max_total_size;
+    }
+}
+die "archive listing is empty\n" if $count == 0;
+exit 0;
+'
+
+# Root-owned expected-signing-class marker reader/validator (fail closed).
+PERL_VALIDATE_SIGNING_MARKER='
+use strict;
+use warnings;
+
+my ($path, $require_root) = @ARGV;
+die "expected-signing-class marker is missing\n" unless defined($path) && $path ne "";
+my @st = lstat($path);
+die "expected-signing-class marker is missing: $path\n" unless @st;
+die "expected-signing-class marker must not be a symlink: $path\n" if -l _;
+die "expected-signing-class marker is not a regular file: $path\n" unless -f _;
+if (defined($require_root) && $require_root eq "1" && $st[4] != 0) {
+    die "expected-signing-class marker is not root-owned: $path\n";
+}
+die "expected-signing-class marker is not readable: $path\n" unless -r _;
+open(my $fh, "<", $path) or die "cannot read expected-signing-class marker: $!\n";
+my $content = do { local $/; <$fh> };
+close($fh);
+die "expected-signing-class marker is too large\n"
+    if !defined($content) || length($content) > 128;
+$content =~ s/\A\s+//;
+$content =~ s/\s+\z//;
+die "expected-signing-class marker must be exactly adhoc or developer-id\n"
+    unless $content eq "adhoc" || $content eq "developer-id";
+print "$content\n";
+exit 0;
+'
+
+# Bounded non-following extracted bundle structure validator.
+PERL_VALIDATE_BUNDLE='
+use strict;
+use warnings;
+
+my ($app, $require_prefs, $require_plist) = @ARGV;
+my $max_entries = 50000;
+my $max_depth = 64;
+
+sub fail { die "$_[0]\n"; }
+my @rst = lstat($app);
+fail("staged bundle missing") unless @rst;
+fail("staged bundle must not be a symlink") if -l _;
+fail("staged bundle is not a directory") unless -d _;
+
+my $count = 0;
+my @stack = ([$app, 0]);
+while (@stack) {
+    my ($dir, $depth) = @{pop @stack};
+    fail("bundle depth exceeds limit") if $depth > $max_depth;
+    opendir(my $dh, $dir) or fail("unreadable bundle directory: $dir");
+    my @names = sort grep { $_ ne "." && $_ ne ".." } readdir($dh);
+    closedir($dh);
+    for my $name (@names) {
+        fail("invalid bundle entry name") if $name eq "" || $name =~ m{/} || $name =~ /[\r\n\0]/;
+        my $path = "$dir/$name";
+        my @st = lstat($path);
+        fail("unreadable bundle entry: $path") unless @st;
+        fail("symlink rejected in bundle: $path") if -l _;
+        my $mode = $st[2] & 0170000;
+        if ($mode == 0040000) {
+            push @stack, [$path, $depth + 1];
+        } elsif ($mode != 0100000) {
+            fail("unsupported file type in bundle: $path");
+        }
+        $count++;
+        fail("bundle entry count exceeds limit $max_entries") if $count > $max_entries;
+    }
+}
+
+sub check_dir {
+    my ($path, $label) = @_;
+    my @st = lstat($path);
+    fail("missing $label: $path") unless @st;
+    fail("$label must not be a symlink: $path") if -l _;
+    fail("$label is not a directory: $path") unless -d _;
+}
+
+sub check_exec {
+    my ($path, $label) = @_;
+    my @st = lstat($path);
+    fail("missing $label: $path") unless @st;
+    fail("$label must not be a symlink: $path") if -l _;
+    my $mode = $st[2] & 0170000;
+    fail("$label is not a regular file: $path") unless $mode == 0100000;
+    fail("$label is not executable: $path") unless ($st[2] & 0100);
+}
+
+check_dir("$app/Contents", "Contents directory");
+check_dir("$app/Contents/MacOS", "Contents/MacOS directory");
+check_exec("$app/Contents/MacOS/KeyKey", "KeyKey executable");
+
+if ($require_plist && $require_plist eq "1") {
+    my @plist = lstat("$app/Contents/Info.plist");
+    fail("missing Info.plist") unless @plist;
+    fail("Info.plist must not be a symlink") if -l _;
+    fail("Info.plist is not a regular file") unless -f _;
+} else {
+    my @plist = lstat("$app/Contents/Info.plist");
+    if (@plist) {
+        fail("Info.plist must not be a symlink") if -l _;
+        fail("Info.plist is not a regular file") unless -f _;
+    }
+}
+
+if ($require_prefs && $require_prefs eq "1") {
+    check_dir("$app/Contents/SharedSupport/KeyKeyPreferences.app", "KeyKeyPreferences bundle");
+    check_exec("$app/Contents/SharedSupport/KeyKeyPreferences.app/Contents/MacOS/KeyKeyPreferences", "KeyKeyPreferences executable");
+} else {
+    my @pst = lstat("$app/Contents/SharedSupport/KeyKeyPreferences.app");
+    if (@pst) {
+        check_dir("$app/Contents/SharedSupport/KeyKeyPreferences.app", "KeyKeyPreferences bundle");
+        check_exec("$app/Contents/SharedSupport/KeyKeyPreferences.app/Contents/MacOS/KeyKeyPreferences", "KeyKeyPreferences executable");
+    }
+}
+exit 0;
 '
 
 # Deduplicates a user's supplementary GIDs with primary $gid first and clamps to macOS NGROUPS_MAX (16)
@@ -289,23 +552,317 @@ heal_root_owned_user_dirs() {
     fi
 }
 
-# Streams archive_tgz via stdin into a private stage under <home>/Library/Caches as <user>
-# and deploys it atomically into <home>/Library/Input Methods/KeyKey.app using Apple SSV /usr/bin/perl.
-# Returns non-zero and leaves any existing bundle untouched when a step fails.
-deploy_user_bundle() {
-    local user="$1" home="$2" archive_tgz="${3:-$STAGING_TGZ}"
-    local im_dir="$home/Library/Input Methods"
-    local caches_dir="$home/Library/Caches"
-    local target_app="$im_dir/KeyKey.app"
-    local stage="" rc=1
+# Validates the root-staged archive path/type/bounds and every tar entry BEFORE extraction.
+validate_staged_archive() {
+    local archive="$1" strict="${2:-0}"
 
-    if [ ! -f "$archive_tgz" ]; then
-        log_error "Archive missing for $user: $archive_tgz"
+    if [ "$strict" -eq 1 ]; then
+        case "$archive" in
+            "$STAGING_DIR"/*) ;;
+            *)
+                log_error "Staged archive is outside the app staging directory: $archive"
+                return 1
+                ;;
+        esac
+        case "$archive" in
+            *"/../"*|*"/.."|*"/./"*|*/.)
+                log_error "Staged archive path contains traversal components: $archive"
+                return 1
+                ;;
+        esac
+    fi
+
+    if [ -L "$archive" ]; then
+        log_error "Staged archive must not be a symlink: $archive"
+        return 1
+    fi
+    if [ ! -e "$archive" ]; then
+        log_error "Archive missing: $archive"
+        return 1
+    fi
+    if [ ! -f "$archive" ]; then
+        log_error "Staged archive is not a regular file: $archive"
+        return 1
+    fi
+    if [ ! -r "$archive" ]; then
+        log_error "Staged archive is not readable: $archive"
+        return 1
+    fi
+    if ! /usr/bin/perl -e 'my ($p, $max) = @ARGV; my @st = lstat($p); exit 1 unless @st; exit 1 if -l _ || !-f _; exit 1 if $st[7] <= 0; exit 1 if defined($max) && $max > 0 && $st[7] > $max; exit 0;' "$archive" "$MAX_ARCHIVE_BYTES"; then
+        log_error "Staged archive is empty or exceeds the size limit: $archive"
+        return 1
+    fi
+    if [ ! -x "$TAR_BIN" ]; then
+        log_error "Required tool tar is not available at '$TAR_BIN'."
         return 1
     fi
 
+    local tar_err_file="" validator_err_file="" validation_error="" tar_error=""
+    tar_err_file="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/kk-postinstall-tar.XXXXXX")" || {
+        log_error "Unable to create temporary file for staged archive validation."
+        return 1
+    }
+    validator_err_file="$(/usr/bin/mktemp "${TMPDIR:-/tmp}/kk-postinstall-val.XXXXXX")" || {
+        /bin/rm -f "$tar_err_file"
+        log_error "Unable to create temporary file for staged archive entry validation."
+        return 1
+    }
+
+    # Stream archive entries into the bounded validator so limits are enforced as entries
+    # arrive; when the validator rejects early the producer receives SIGPIPE. Tar stderr and
+    # validator stderr are captured separately so failures stay distinguishable.
+    local tar_rc=0 validator_rc=0 pipe_status=() errexit_was_set=0
+    case "$-" in *e*) errexit_was_set=1 ;; esac
+    set +e
+    "$TAR_BIN" -tvzf "$archive" 2>"$tar_err_file" \
+        | /usr/bin/perl -e "$PERL_VALIDATE_ARCHIVE" "$MAX_ARCHIVE_ENTRIES" "$MAX_ENTRY_SIZE" "$MAX_TOTAL_SIZE" "$MAX_PATH_LENGTH" \
+            >/dev/null 2>"$validator_err_file"
+    pipe_status=("${PIPESTATUS[@]}")
+    if [ "$errexit_was_set" -eq 1 ]; then set -e; fi
+    tar_rc="${pipe_status[0]:-0}"
+    validator_rc="${pipe_status[1]:-0}"
+    validation_error="$(cat "$validator_err_file" 2>/dev/null || true)"
+    tar_error="$(cat "$tar_err_file" 2>/dev/null || true)"
+    /bin/rm -f "$tar_err_file" "$validator_err_file"
+
+    # If tar failed for a real reason (not just SIGPIPE from validator early-exit), surface
+    # the tar error so it stays distinguishable from a validator rejection.
+    if [ "$tar_rc" -ne 0 ] && [ "$tar_rc" -ne 141 ] && [ "$validator_rc" -ne 0 ]; then
+        log_error "Failed to list staged archive entries (tar rc=$tar_rc): $tar_error"
+        return 1
+    fi
+    if [ "$validator_rc" -ne 0 ]; then
+        log_error "Staged archive entry validation failed: $validation_error"
+        return 1
+    fi
+    if [ "$tar_rc" -ne 0 ]; then
+        log_error "Failed to list staged archive entries (tar rc=$tar_rc): $tar_error"
+        return 1
+    fi
+    return 0
+}
+
+# Reads and validates the root-owned expected signing class marker (fail closed).
+read_expected_signing_class() {
+    local strict="${1:-1}" require_root=0
     if [ "${EUID:-$(/usr/bin/id -u)}" -eq 0 ]; then
-        /usr/bin/xattr -d com.apple.quarantine "$archive_tgz" >/dev/null 2>&1 || true
+        require_root=1
+    fi
+    local marker_class="" rc=0
+    marker_class="$(/usr/bin/perl -e "$PERL_VALIDATE_SIGNING_MARKER" "$EXPECTED_SIGNING_CLASS_FILE" "$require_root" 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        log_error "Expected signing class validation failed: $marker_class"
+        if [ "$strict" -eq 1 ]; then
+            log_error "Refusing to install without a valid expected-signing-class marker."
+        else
+            log_error "Refusing to install with an invalid expected-signing-class marker."
+        fi
+        return 1
+    fi
+    printf '%s\n' "$marker_class"
+    return 0
+}
+
+# Validates extracted bundle structure/no-symlinks/required executables before any target change.
+validate_extracted_bundle() {
+    local app="$1" strict="${2:-0}"
+    local require_prefs=0 require_plist=0
+    if [ "$strict" -eq 1 ]; then
+        require_prefs=1
+        require_plist=1
+    fi
+    local validation_error=""
+    if ! validation_error="$(/usr/bin/perl -e "$PERL_VALIDATE_BUNDLE" "$app" "$require_prefs" "$require_plist" 2>&1)"; then
+        log_error "Extracted bundle validation failed: $validation_error"
+        return 1
+    fi
+    return 0
+}
+
+# Validates Info.plist identity/executable/version via plutil (fail closed if tool missing in strict mode).
+validate_info_plist() {
+    local plist="$1" mode="${2:-strict}"
+    if [ ! -e "$plist" ] && [ ! -L "$plist" ]; then
+        if [ "$mode" = "strict" ]; then
+            log_error "Staged bundle is missing Contents/Info.plist."
+            return 1
+        fi
+        log_info "Source-only compatibility mode: staged bundle has no Info.plist; skipping Info.plist validation."
+        return 0
+    fi
+    if [ -L "$plist" ]; then
+        log_error "Staged Info.plist must not be a symlink."
+        return 1
+    fi
+    if [ ! -f "$plist" ]; then
+        log_error "Staged Info.plist is not a regular file."
+        return 1
+    fi
+    if [ ! -x "$PLUTIL_BIN" ]; then
+        log_error "Required tool plutil is not available at '$PLUTIL_BIN'."
+        return 1
+    fi
+    if ! "$PLUTIL_BIN" -lint "$plist" >/dev/null 2>&1; then
+        log_error "Staged Info.plist failed plutil -lint validation."
+        return 1
+    fi
+
+    local bundle_id="" bundle_exe="" bundle_version=""
+    if ! bundle_id="$("$PLUTIL_BIN" -extract CFBundleIdentifier raw -o - "$plist" 2>/dev/null)"; then
+        log_error "Staged Info.plist is missing CFBundleIdentifier."
+        return 1
+    fi
+    if [ "$bundle_id" != "$KEYKEY_BUNDLE_ID" ]; then
+        log_error "Staged Info.plist has unexpected CFBundleIdentifier '$bundle_id'."
+        return 1
+    fi
+    if ! bundle_exe="$("$PLUTIL_BIN" -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null)"; then
+        log_error "Staged Info.plist is missing CFBundleExecutable."
+        return 1
+    fi
+    if [ "$bundle_exe" != "KeyKey" ]; then
+        log_error "Staged Info.plist has unexpected CFBundleExecutable '$bundle_exe'."
+        return 1
+    fi
+    if ! bundle_version="$("$PLUTIL_BIN" -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null)"; then
+        log_error "Staged Info.plist is missing CFBundleShortVersionString."
+        return 1
+    fi
+    if ! [[ "$bundle_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+        log_error "Staged Info.plist has invalid CFBundleShortVersionString '$bundle_version'."
+        return 1
+    fi
+    return 0
+}
+
+# Enforces the expected signing class AFTER bundle validation and BEFORE quarantine clearing/deploy.
+validate_expected_signature_class() {
+    local app="$1" expected="$2"
+    if [ ! -x "$CODESIGN_BIN" ]; then
+        log_error "Required tool codesign is not available at '$CODESIGN_BIN'."
+        return 1
+    fi
+    local verify_out="" verify_rc=0
+    verify_out="$("$CODESIGN_BIN" --verify --deep --strict "$app" 2>&1)" || verify_rc=$?
+    if [ "$verify_rc" -ne 0 ]; then
+        log_error "codesign verification failed for staged bundle ($expected expectation)."
+        return 1
+    fi
+    case "$expected" in
+        adhoc)
+            log_info "Staged bundle verified for adhoc expectation (ad-hoc/unsigned build; no Developer ID or notarization claim)."
+            return 0
+            ;;
+        developer-id)
+            local dv_out="" dv_rc=0
+            dv_out="$("$CODESIGN_BIN" -dv --verbose=4 "$app" 2>&1)" || dv_rc=$?
+            if [ "$dv_rc" -ne 0 ] || [ -z "$dv_out" ]; then
+                log_error "codesign identity inspection failed for developer-id expectation."
+                return 1
+            fi
+            if printf '%s\n' "$dv_out" | /usr/bin/grep -Eq '^Signature=adhoc'; then
+                log_error "developer-id signing class rejected an ad-hoc signature."
+                return 1
+            fi
+            if ! printf '%s\n' "$dv_out" | /usr/bin/grep -Eq '^Authority=Developer ID Application: '; then
+                log_error "developer-id signing class requires a Developer ID Application authority."
+                return 1
+            fi
+            local developer_id_req='=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+            if ! "$CODESIGN_BIN" --verify --deep --strict --test-requirement="$developer_id_req" "$app" >/dev/null 2>&1; then
+                log_error "developer-id signing class requires the Apple Developer ID Application certificate chain."
+                return 1
+            fi
+            if ! printf '%s\n' "$dv_out" | /usr/bin/grep -Eq 'flags=0x[0-9a-fA-F]+\(runtime\)'; then
+                log_error "developer-id signing class requires the hardened runtime flag."
+                return 1
+            fi
+            if ! printf '%s\n' "$dv_out" | /usr/bin/grep -Eq '^TeamIdentifier=[A-Za-z0-9]+'; then
+                log_error "developer-id signing class requires a TeamIdentifier."
+                return 1
+            fi
+            log_info "Staged bundle verified as Developer ID signed with hardened runtime."
+            return 0
+            ;;
+        *)
+            log_error "Unsupported expected signing class '$expected'."
+            return 1
+            ;;
+    esac
+}
+
+# Quarantine removal is scoped strictly to validated app-internal staging paths after validation.
+clear_quarantine_scoped() {
+    local user="$1" home="$2" archive="$3" staged_app="$4"
+    if [ ! -x "$XATTR_BIN" ]; then
+        log_info "xattr tool unavailable; skipping scoped quarantine cleanup (continuing)."
+        return 0
+    fi
+    if ! "$XATTR_BIN" -d com.apple.quarantine "$archive" >/dev/null 2>&1; then
+        log_info "Quarantine attribute not removed from validated staging archive (continuing)."
+    fi
+    if ! run_as_user "$user" "$home" "$XATTR_BIN" -dr com.apple.quarantine "$staged_app" >/dev/null 2>&1; then
+        log_info "Quarantine attribute not removed from validated staging bundle (continuing)."
+    fi
+    return 0
+}
+
+# Verifies the deployed executable/identity as the owning user after the atomic swap.
+verify_deployed_bundle() {
+    local user="$1" home="$2" target_app="$3" strict="${4:-0}"
+    if ! run_as_user "$user" "$home" /usr/bin/perl -e 'my @st = lstat($ARGV[0]); exit 0 if @st && !-l _ && -f _ && ($st[2] & 0100); exit 1;' "$target_app/Contents/MacOS/KeyKey"; then
+        log_error "Deployed bundle is missing a regular executable at '$target_app/Contents/MacOS/KeyKey'."
+        return 1
+    fi
+    if [ "$strict" -eq 1 ]; then
+        local deployed_id=""
+        if ! deployed_id="$(run_as_user "$user" "$home" "$PLUTIL_BIN" -extract CFBundleIdentifier raw -o - "$target_app/Contents/Info.plist" 2>/dev/null)"; then
+            log_error "Deployed bundle Info.plist identity verification failed."
+            return 1
+        fi
+        if [ "$deployed_id" != "$KEYKEY_BUNDLE_ID" ]; then
+            log_error "Deployed bundle Info.plist has unexpected CFBundleIdentifier '$deployed_id'."
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Streams archive_tgz via stdin into a private stage under <home>/Library/Caches as <user>
+# and deploys it atomically into <home>/Library/Input Methods/KeyKey.app using Apple SSV /usr/bin/perl.
+# The fourth argument selects strict installer validation (production) vs compatibility mode used
+# only by the legacy source-only snippet harness. Returns non-zero and leaves any existing bundle
+# untouched when validation or deployment fails.
+deploy_user_bundle() {
+    local user="$1" home="$2" archive_tgz="${3:-$STAGING_TGZ}" validation_mode="${4:-compat}"
+    local im_dir="$home/Library/Input Methods"
+    local caches_dir="$home/Library/Caches"
+    local target_app="$im_dir/KeyKey.app"
+    local stage="" retain_dir="" restore_failed=0 rollback_failed=0 rc=1 require_strict=0
+    if [ "$validation_mode" = "strict" ]; then
+        require_strict=1
+    fi
+
+    if ! validate_staged_archive "$archive_tgz" "$require_strict"; then
+        log_error "Staged archive validation failed for '$user'; any existing installation was left unchanged."
+        return 1
+    fi
+
+    local expected_class=""
+    if [ "$require_strict" -eq 1 ] || [ -n "${KEYKEY_EXPECTED_SIGNING_CLASS_FILE:-}" ]; then
+        if [ ! -e "$EXPECTED_SIGNING_CLASS_FILE" ] && [ ! -L "$EXPECTED_SIGNING_CLASS_FILE" ] && [ "$require_strict" -eq 0 ]; then
+            log_error "Expected signing class marker is missing: $EXPECTED_SIGNING_CLASS_FILE"
+            return 1
+        fi
+        if ! expected_class="$(read_expected_signing_class "$require_strict")"; then
+            log_error "Expected signing class validation failed; any existing installation was left unchanged."
+            return 1
+        fi
+    else
+        log_info "Source-only compatibility mode: no expected-signing-class marker configured; skipping signature-class check."
+    fi
+
+    if [ "${EUID:-$(/usr/bin/id -u)}" -eq 0 ]; then
         heal_root_owned_user_dirs "$user" "$home"
     fi
 
@@ -320,27 +877,63 @@ deploy_user_bundle() {
     }
     [ -n "$stage" ] || return 1
 
-    if run_as_user "$user" "$home" /usr/bin/tar -xzf - -C "$stage" < "$archive_tgz" \
+    if ! run_as_user "$user" "$home" /usr/bin/perl -e 'my @st = lstat($ARGV[0]); exit 0 if @st && !-l _ && -d _ && ($st[4] == $<) && (($st[2] & 0777) == 0700); exit 1;' "$stage"; then
+        log_error "Staging directory is missing or not a private 0700 user-owned directory."
+        run_as_user "$user" "$home" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
+        return 1
+    fi
+
+    if run_as_user "$user" "$home" "$TAR_BIN" -xzf - -C "$stage" < "$archive_tgz" \
         && run_as_user "$user" "$home" /bin/test -d "$stage/KeyKey.app"; then
-        run_as_user "$user" "$home" /bin/chmod -R u+rwX,go+rX "$stage/KeyKey.app" >/dev/null 2>&1 || true
-        run_as_user "$user" "$home" /usr/bin/xattr -dr com.apple.quarantine "$stage/KeyKey.app" >/dev/null 2>&1 || true
-        if run_as_user "$user" "$home" /bin/test -e "$target_app"; then
-            run_as_user "$user" "$home" /usr/bin/chflags -R nouchg "$target_app" >/dev/null 2>&1 || true
-        fi
-        if run_as_user "$user" "$home" /usr/bin/perl -MErrno=EXDEV,ENOTSUP,EINVAL,EPERM,EACCES -e "$PERL_DEPLOY_BUNDLE" "$stage/KeyKey.app" "$target_app"; then
-            if run_as_user "$user" "$home" /bin/test -x "$target_app/Contents/MacOS/KeyKey"; then
-                rc=0
-            else
-                log_error "Deployed bundle missing executable at '$target_app/Contents/MacOS/KeyKey'."
-            fi
+        if ! validate_extracted_bundle "$stage/KeyKey.app" "$require_strict"; then
+            log_error "Staged bundle validation failed for '$user'; any existing installation was left unchanged."
+        elif ! validate_info_plist "$stage/KeyKey.app/Contents/Info.plist" "$validation_mode"; then
+            log_error "Staged Info.plist validation failed for '$user'; any existing installation was left unchanged."
         else
-            log_error "Atomic bundle swap failed for '$target_app' as '$user'."
+            run_as_user "$user" "$home" /bin/chmod -R u+rwX,go+rX "$stage/KeyKey.app" >/dev/null 2>&1 || true
+            if [ -n "$expected_class" ] && ! validate_expected_signature_class "$stage/KeyKey.app" "$expected_class"; then
+                log_error "Expected signing class validation failed for '$user'; any existing installation was left unchanged."
+            else
+                clear_quarantine_scoped "$user" "$home" "$archive_tgz" "$stage/KeyKey.app"
+                if run_as_user "$user" "$home" /bin/test -e "$target_app"; then
+                    run_as_user "$user" "$home" /usr/bin/chflags -R nouchg "$target_app" >/dev/null 2>&1 || true
+                fi
+                retain_dir="$(run_as_user "$user" "$home" /usr/bin/mktemp -d "$im_dir/.KeyKey.retain.XXXXXX" 2>/dev/null)" || retain_dir=""
+                if [ -z "$retain_dir" ]; then
+                    log_error "Failed to create user-owned rollback retain directory in '$im_dir'."
+                else
+                    local backup_app="$retain_dir/previous"
+                    local deploy_rc=0
+                    run_as_user "$user" "$home" /usr/bin/perl -MErrno=EXDEV,ENOTSUP,EINVAL,EPERM,EACCES -e "$PERL_DEPLOY_BUNDLE" "$stage/KeyKey.app" "$target_app" "$backup_app" || deploy_rc=$?
+                    if [ "$deploy_rc" -eq 0 ]; then
+                        if verify_deployed_bundle "$user" "$home" "$target_app" "$require_strict"; then
+                            rc=0
+                        else
+                            log_error "Post-deployment verification failed for '$target_app' as '$user'; restoring previous installation state."
+                            if ! run_as_user "$user" "$home" /usr/bin/perl -e "$PERL_RESTORE_BUNDLE" "$target_app" "$backup_app"; then
+                                restore_failed=1
+                                log_error "Failed to restore previous bundle state for '$target_app' as '$user' (retained backup kept at '$backup_app')."
+                            fi
+                        fi
+                    elif [ "$deploy_rc" -eq 97 ]; then
+                        rollback_failed=1
+                        log_error "Atomic bundle swap rollback failed for '$target_app' as '$user'; previous bundle preserved for recovery (see path reported above)."
+                    else
+                        log_error "Atomic bundle swap failed for '$target_app' as '$user'."
+                    fi
+                fi
+            fi
         fi
     else
         log_error "Archive extraction failed into '$stage' as '$user'."
     fi
 
-    run_as_user "$user" "$home" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
+    if [ -n "$retain_dir" ] && [ "$restore_failed" -eq 0 ] && [ "$rollback_failed" -eq 0 ]; then
+        run_as_user "$user" "$home" /bin/rm -rf "$retain_dir" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$stage" ] && [ "$rollback_failed" -eq 0 ]; then
+        run_as_user "$user" "$home" /bin/rm -rf "$stage" >/dev/null 2>&1 || true
+    fi
     return "$rc"
 }
 
@@ -418,7 +1011,7 @@ if [ ! -f "$STAGING_TGZ" ]; then
 fi
 
 USER_APP="$CONSOLE_HOME/Library/Input Methods/KeyKey.app"
-if ! deploy_user_bundle "$CONSOLE_USER" "$CONSOLE_HOME"; then
+if ! deploy_user_bundle "$CONSOLE_USER" "$CONSOLE_HOME" "$STAGING_TGZ" strict; then
     log_error "Failed to deploy $USER_APP; any previous installation was left unchanged."
     exit 1
 fi
@@ -452,7 +1045,7 @@ if [ -d "$LEGACY_SYS_APP" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
                 log_error "Could not inspect input-source preferences for $other_user; keeping $LEGACY_SYS_APP."
                 continue
             fi
-            if deploy_user_bundle "$other_user" "$other_home"; then
+            if deploy_user_bundle "$other_user" "$other_home" "$STAGING_TGZ" strict; then
                 log_info "Migrated $other_user to $other_home/Library/Input Methods/KeyKey.app"
             else
                 LEGACY_REMOVABLE=0
@@ -465,6 +1058,8 @@ if [ -d "$LEGACY_SYS_APP" ] && [ ! "$LEGACY_SYS_APP" -ef "$USER_APP" ]; then
             "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
             run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
                 "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+        else
+            log_info "lsregister not available; skipping LaunchServices unregister of legacy bundle."
         fi
         /bin/rm -rf "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
     fi
@@ -472,6 +1067,8 @@ elif [ -x "$LSREGISTER" ]; then
     "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
     run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$LSREGISTER" -u "$LEGACY_SYS_APP" >/dev/null 2>&1 || true
+else
+    log_info "lsregister not available; skipping LaunchServices unregister."
 fi
 
 # Clear stale top-level and App-Sandboxed per-container Carbon IntlDataCache files so
@@ -483,11 +1080,19 @@ case "$USER_CACHE_DIR" in
         /bin/rm -f "$USER_CACHE_DIR"/com.apple.IntlDataCache.le* \
                    "$USER_CACHE_DIR"/*/com.apple.IntlDataCache.le* 2>/dev/null || true
         ;;
+    "")
+        log_info "DARWIN_USER_CACHE_DIR unavailable; skipping Carbon cache flush."
+        ;;
+    *)
+        log_info "Unexpected DARWIN_USER_CACHE_DIR value; skipping Carbon cache flush."
+        ;;
 esac
 
 if [ -x "$LSREGISTER" ]; then
     run_as_user_in_session "$CONSOLE_UID" "$CONSOLE_USER" "$CONSOLE_HOME" \
         "$LSREGISTER" -f -R -trusted "$USER_APP" >/dev/null 2>&1 || true
+else
+    log_info "lsregister not available; skipping LaunchServices registration of deployed bundle."
 fi
 
 if [ -x "$USER_APP/Contents/MacOS/KeyKey" ]; then

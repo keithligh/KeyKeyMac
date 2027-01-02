@@ -239,6 +239,7 @@ private final class FloatingBarView: NSView {
 }
 
 public final class KeyKeyFloatingBarController {
+    public var platformDiagnostics = KeyKeyPlatformDiagnostics()
     private var panel: NSPanel?
     private var view: FloatingBarView?
     private var hasPositioned: Bool = false
@@ -276,9 +277,14 @@ public final class KeyKeyFloatingBarController {
             backing: .buffered,
             defer: false
         )
+        let resolvedLevel = KeyKeyPanelLevelSupport.apply(
+            to: p,
+            preferred: .statusBar,
+            diagnostics: platformDiagnostics
+        )
         KeyKeyPanelSpacePolicy.configurePanel(
             p,
-            level: .statusBar,
+            level: resolvedLevel.windowLevel,
             collectionBehavior: KeyKeyPanelSpacePolicy.persistentOverlayCollectionBehavior
         )
         p.isOpaque = false

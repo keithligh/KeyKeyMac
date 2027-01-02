@@ -2,6 +2,24 @@ import AppKit
 
 // MARK: - Floating Reading/Input Buffer Panel (when ShouldUseFloatingInputBuffer == true)
 
+enum KeyKeyFloatingBufferBoundary {
+    /// Clamps a UTF-16 cursor offset to a composed-character-sequence boundary so
+    /// surrogate pairs (HKSCS Plane-2 / emoji), ZWJ sequences, and combining marks are
+    /// never split when measuring or slicing the floating buffer prefix.
+    static func clampedPrefixLength(text: String, cursorUtf16: Int) -> Int {
+        let ns = text as NSString
+        let length = ns.length
+        guard length > 0 else { return 0 }
+        let clamped = max(0, min(cursorUtf16, length))
+        if clamped == 0 || clamped == length { return clamped }
+        let sequence = ns.rangeOfComposedCharacterSequence(at: clamped)
+        if sequence.location < clamped {
+            return sequence.location
+        }
+        return clamped
+    }
+}
+
 private final class FloatingBufferView: NSView {
     var text: String = ""
     var cursorUtf16: Int = 0
@@ -27,7 +45,7 @@ private final class FloatingBufferView: NSView {
         let ns = text as NSString
         ns.draw(at: NSPoint(x: 10, y: 6), withAttributes: attrs)
 
-        let clamped = max(0, min(cursorUtf16, ns.length))
+        let clamped = KeyKeyFloatingBufferBoundary.clampedPrefixLength(text: text, cursorUtf16: cursorUtf16)
         let prefix = ns.substring(to: clamped) as NSString
         let prefixW = prefix.size(withAttributes: [.font: font]).width
         palette.accent.setFill()

@@ -479,7 +479,15 @@ public enum KeyKeyCinHelper {
         }
 
         do {
-            let destDir = (userDir as NSString).appendingPathComponent("DataTables/Generic")
+            let dataTablesDir = (userDir as NSString).appendingPathComponent("DataTables")
+            let destDir = (dataTablesDir as NSString).appendingPathComponent("Generic")
+            // App-owned custom table directories must be owner-only (0700) from creation; the
+            // `.cin`/plist writes below go through the 0600 atomic SSOT.
+            for dir in [userDir, dataTablesDir, destDir] {
+                if let failure = KeyKeyUserDataPermissions.ensureOwnerOnlyDirectory(path: dir) {
+                    throw KeyKeyCinError("Cannot secure custom table directory (\(failure.step), errno \(failure.errno)).")
+                }
+            }
             let destPath = (destDir as NSString).appendingPathComponent(parsed.fileName)
             try KeyKeyPlistStore.writeTextAtomic(path: destPath, utf8Content: normalized, requireNonEmpty: true)
             parsed.filePath = destPath

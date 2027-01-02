@@ -5,6 +5,17 @@ import KeyKeyEngineFFI
 #endif
 
 // MARK: - Thread-Safe Swift Facade for Rust `KkRuntime`, `KkSession`, `KkPlist`, and `kk_phrase_*`
+//
+// Lock discipline:
+// - `KeyKeyRuntime.lock` (NSRecursiveLock) serializes every `kk_runtime_*`/`kk_session_*` call,
+//   including initialization, teardown, reload, and output filters. `KeyKeySession` always holds
+//   its owning runtime's lock and checks the raw handle before every FFI call.
+// - `KeyKeyPlistHandle.lock` serializes every `kk_plist_*` call per handle (distinct handles are
+//   independent). `KeyKeyPhraseBridge.bridgeLock` serializes every `kk_phrase_*` call.
+// - Lock ordering rule: never acquire the phrase or plist lock while holding a runtime lock, and
+//   never acquire a runtime lock while holding a phrase or plist lock. No cross-calls exist.
+// - Independent allowlist: `kk_sqlite_runtime_version`, `kk_compose_bopomofo_keys`, and
+//   `kk_bytes_free` carry no shared handle state and do not require a runtime lock.
 
 private func withUtf8Bytes<R>(_ s: String, _ body: (UnsafePointer<UInt8>?, Int) -> R) -> R {
     if s.isEmpty {
@@ -16,10 +27,39 @@ private func withUtf8Bytes<R>(_ s: String, _ body: (UnsafePointer<UInt8>?, Int) 
     }
 }
 
+/// Non-fatal owner-only tightening hook for the user phrase DB + SQLite sidecars. The shared
+/// Rust engine creates sidecars with the process umask, so the macOS wrapper tightens them after
+/// engine calls; the `OVIMMandarinPackage` parent directory is `0700` first so another local
+/// account cannot traverse it during the create->chmod window. Never pre-creates sidecars.
+private func kkTightenUserPhraseDBArtifacts(_ dbPath: String) {
+    guard !dbPath.isEmpty else { return }
+    let report = KeyKeyUserDataPermissions.tightenSQLiteArtifacts(dbPath: dbPath)
+    if !report.isClean {
+        NSLog("[KeyKey] %@", KeyKeyUserDataPermissions.logSummary(for: report))
+    }
+}
+
+/// Tightens every SQLite artifact the shared engine can create under the user data root:
+/// `OVIMMandarinPackage/SmartMandarinUserData.db` and the canned-message cache `UserData.db`
+/// (each with `-wal`/`-shm`/`-journal`/`.epoch` sidecars when present). Existence is never
+/// pre-created; missing directories are prepared `0700`.
+private func kkTightenUserArtifactDatabases(_ userDirectory: String) {
+    guard !userDirectory.isEmpty else { return }
+    let phraseDB = KeyKeyPlistStore.resolveUserPhraseDbPath(userDir: userDirectory)
+    let cannedDB = (userDirectory as NSString).appendingPathComponent("UserData.db")
+    kkTightenUserPhraseDBArtifacts(phraseDB)
+    kkTightenUserPhraseDBArtifacts(cannedDB)
+}
+
 public final class KeyKeyPlistHandle {
+    private let lock = NSRecursiveLock()
+    private let path: String
     private var raw: OpaquePointer?
 
     public init?(path: String, readIfExists: Bool = true) {
+        self.path = path
+        lock.lock()
+        defer { lock.unlock() }
         let ptr = withUtf8Bytes(path) { p, len in
             kk_plist_open(p, len, readIfExists ? 1 : 0)
         }
@@ -27,52 +67,85 @@ public final class KeyKeyPlistHandle {
         self.raw = valid
     }
 
-    deinit {
-        if let raw = raw {
-            kk_plist_destroy(raw)
+    /// Idempotently destroys the underlying plist handle. Later `setString`, `getString`, and
+    /// `write` calls are safe no-ops/empty defaults.
+    public func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let handle = raw {
+            raw = nil
+            kk_plist_destroy(handle)
         }
     }
 
+    deinit {
+        close()
+    }
+
     public func setString(_ key: String, _ value: String) {
-        guard let raw = raw else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle = raw else { return }
         withUtf8Bytes(key) { kp, kl in
             withUtf8Bytes(value) { vp, vl in
-                kk_plist_set_string(raw, kp, kl, vp, vl)
+                kk_plist_set_string(handle, kp, kl, vp, vl)
             }
         }
     }
 
     public func getString(_ key: String) -> String {
-        guard let raw = raw else { return "" }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle = raw else { return "" }
         let bytes = withUtf8Bytes(key) { kp, kl in
-            kk_plist_get_string(raw, kp, kl)
+            kk_plist_get_string(handle, kp, kl)
         }
         return kkConsumeBytesToString(bytes)
     }
 
     @discardableResult
     public func write() -> Bool {
-        guard let raw = raw else { return false }
-        return kk_plist_write(raw) != 0
+        lock.lock()
+        defer { lock.unlock() }
+        guard let handle = raw else { return false }
+        guard kk_plist_write(handle) != 0 else { return false }
+        // Rust's atomic writer creates the replacement with the process umask (0644),
+        // so re-enforce owner-only 0600 after every successful FFI plist write.
+        if let failure = KeyKeyUserDataPermissions.tightenFile(path: path) {
+            NSLog("[KeyKey] FFI plist write permissions tightening failed (step=%@, errno=%d)",
+                  failure.step, failure.errno)
+            return false
+        }
+        return true
     }
 }
 
 public enum KeyKeyPhraseBridge {
+    private static let bridgeLock = NSRecursiveLock()
+
     public static func getCount(dbPath: String) -> Int {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         return Int(withUtf8Bytes(dbPath) { p, l in kk_phrase_get_count(p, l) })
     }
 
     public static func getRow(dbPath: String, index: Int) -> KeyKeyPhraseRow? {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         let raw = withUtf8Bytes(dbPath) { p, l in kk_phrase_get_row(p, l, Int32(index)) }
         return KeyKeyPhraseRow.decodeSingle(raw)
     }
 
     public static func getAll(dbPath: String) -> [KeyKeyPhraseRow] {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         let raw = withUtf8Bytes(dbPath) { p, l in kk_phrase_get_all(p, l) }
         return KeyKeyPhraseRow.decodeList(raw)
     }
 
     public static func getReadingsForChar(sysLexiconPath: String, character: String) -> [String] {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         let raw = withUtf8Bytes(sysLexiconPath) { sp, sl in
             withUtf8Bytes(character) { cp, cl in
                 kk_phrase_get_readings_for_char(sp, sl, cp, cl)
@@ -85,78 +158,110 @@ public enum KeyKeyPhraseBridge {
 
     @discardableResult
     public static func addOrUpdate(dbPath: String, phrase: String, reading: String) -> Bool {
-        return withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let ok = withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(phrase) { pp, pl in
                 withUtf8Bytes(reading) { rp, rl in
                     kk_phrase_add_or_update(dp, dl, pp, pl, rp, rl)
                 }
             }
         } != 0
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return ok
     }
 
     @discardableResult
     public static func deleteRow(dbPath: String, index: Int) -> Bool {
-        return withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let ok = withUtf8Bytes(dbPath) { dp, dl in
             kk_phrase_delete_row(dp, dl, Int32(index))
         } != 0
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return ok
     }
 
     @discardableResult
     public static func deletePhrase(dbPath: String, phrase: String, reading: String) -> Bool {
-        return withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let ok = withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(phrase) { pp, pl in
                 withUtf8Bytes(reading) { rp, rl in
                     kk_phrase_delete_phrase(dp, dl, pp, pl, rp, rl)
                 }
             }
         } != 0
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return ok
     }
 
     public static func importFile(dbPath: String, filePath: String) -> Int {
-        return Int(withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let count = Int(withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(filePath) { fp, fl in
                 kk_phrase_import_file(dp, dl, fp, fl)
             }
         })
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return count
     }
 
     public static func exportFile(dbPath: String, filePath: String) -> Int {
-        return Int(withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let count = Int(withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(filePath) { fp, fl in
                 kk_phrase_export_file(dp, dl, fp, fl)
             }
         })
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return count
     }
 
     public static func getExclusionCount(dbPath: String) -> Int {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         return Int(withUtf8Bytes(dbPath) { dp, dl in kk_phrase_get_exclusion_count(dp, dl) })
     }
 
     public static func getExclusionRow(dbPath: String, index: Int) -> KeyKeyPhraseRow? {
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
         let raw = withUtf8Bytes(dbPath) { dp, dl in kk_phrase_get_exclusion_row(dp, dl, Int32(index)) }
         return KeyKeyPhraseRow.decodeSingle(raw)
     }
 
     @discardableResult
     public static func addExclusion(dbPath: String, phrase: String, reading: String) -> Bool {
-        return withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let ok = withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(phrase) { pp, pl in
                 withUtf8Bytes(reading) { rp, rl in
                     kk_phrase_add_exclusion(dp, dl, pp, pl, rp, rl)
                 }
             }
         } != 0
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return ok
     }
 
     @discardableResult
     public static func removeExclusion(dbPath: String, phrase: String, reading: String) -> Bool {
-        return withUtf8Bytes(dbPath) { dp, dl in
+        bridgeLock.lock()
+        defer { bridgeLock.unlock() }
+        let ok = withUtf8Bytes(dbPath) { dp, dl in
             withUtf8Bytes(phrase) { pp, pl in
                 withUtf8Bytes(reading) { rp, rl in
                     kk_phrase_remove_exclusion(dp, dl, pp, pl, rp, rl)
                 }
             }
         } != 0
+        kkTightenUserPhraseDBArtifacts(dbPath)
+        return ok
     }
 }
 
@@ -175,10 +280,12 @@ public final class KeyKeyRuntime {
     private var lastReloadGenToken: String = ""
 
     public static func sqliteRuntimeVersion() -> String {
+        // Independent FFI helper (allowlisted): takes no handle state; no runtime lock required.
         return kkConsumeBytesToString(kk_sqlite_runtime_version())
     }
 
     public static func composeBopomofoKeys(layout: String, keys: String) -> String {
+        // Independent FFI helper (allowlisted): takes no handle state; no runtime lock required.
         let raw = withUtf8Bytes(layout) { lp, ll in
             withUtf8Bytes(keys) { kp, kl in
                 kk_compose_bopomofo_keys(lp, ll, kp, kl)
@@ -204,15 +311,38 @@ public final class KeyKeyRuntime {
     }
 
     deinit {
+        invalidateRuntimeState()
+    }
+
+    /// Destroys the raw runtime exactly once under the runtime lock and invalidates every tracked
+    /// session so later Swift calls become safe empty/no-op results instead of passing a destroyed
+    /// handle to C. `deinit` calls this; boundary/misuse tests may call it directly to exercise the
+    /// runtime-destroyed state deterministically while a session wrapper is still alive.
+    internal func invalidateRuntimeState() {
         lock.lock()
+        defer { lock.unlock() }
+        invalidateSessionsLocked()
         if let rt = rawRuntime {
-            kk_runtime_destroy(rt)
             rawRuntime = nil
+            kk_runtime_destroy(rt)
         }
-        lock.unlock()
+        kkTightenUserArtifactDatabases(userDirectory)
+    }
+
+    private func invalidateSessionsLocked() {
+        autoreleasepool {
+            for sess in sessions.allObjects {
+                sess.invalidateOnRuntimeDestroyLocked()
+            }
+        }
     }
 
     private func initializeLocked() {
+        lock.lock()
+        defer { lock.unlock() }
+        // Prepare the owner-only DB parent directories (0700) and tighten any existing DB/sidecar
+        // artifacts before the shared Rust engine opens SQLite; nothing is pre-created.
+        kkTightenUserArtifactDatabases(userDirectory)
         var errBytes = KkBytes(ptr: nil, len: 0, cap: 0)
         let rt = withUtf8Bytes(dataDirectory) { dp, dl in
             withUtf8Bytes(userDirectory) { up, ul in
@@ -230,6 +360,8 @@ public final class KeyKeyRuntime {
         } else {
             self.lastError = kkConsumeBytesToString(errBytes)
         }
+        // Tighten any DB/sidecar the engine may have created during initialization.
+        kkTightenUserArtifactDatabases(userDirectory)
     }
 
     public var isInitialized: Bool {
@@ -260,6 +392,8 @@ public final class KeyKeyRuntime {
     }
 
     private func refreshAppearanceLocked() {
+        lock.lock()
+        defer { lock.unlock() }
         guard let rt = rawRuntime else { return }
         let app = KeyKeyAppearanceSettings.decode(kk_runtime_get_appearance(rt))
         if !app.uiLanguage.isEmpty {
@@ -280,6 +414,7 @@ public final class KeyKeyRuntime {
             effectiveSignaled = true
         }
         let changed = kk_runtime_check_reload(rt, force ? 1 : 0, effectiveSignaled ? 1 : 0) != 0
+        kkTightenUserArtifactDatabases(userDirectory)
         if changed {
             refreshAppearanceLocked()
             cachedSymbolCategories = nil
@@ -299,6 +434,7 @@ public final class KeyKeyRuntime {
             effectiveSignaled = true
         }
         let changed = kk_runtime_check_reload(rt, 2, effectiveSignaled ? 1 : 0) != 0
+        kkTightenUserArtifactDatabases(userDirectory)
         if changed {
             refreshAppearanceLocked()
             cachedSymbolCategories = nil
@@ -417,6 +553,8 @@ public final class KeyKeyRuntime {
         }
         guard let rt = rawRuntime else { return [] }
         let cats = KeyKeySymbolCategory.decodeList(kk_runtime_symbol_categories(rt))
+        // symbol-category lookup can seed the shared engine's `UserData.db` canned-message cache.
+        kkTightenUserArtifactDatabases(userDirectory)
         cachedSymbolCategories = cats
         return cats
     }
@@ -480,6 +618,7 @@ public final class KeyKeySession {
     private static let shiftTapTimeoutSeconds: TimeInterval = 0.300
 
     public let runtime: KeyKeyRuntime
+    private let ownerRuntimeID: ObjectIdentifier
     private var rawSession: OpaquePointer?
     private var activated: Bool = false
     private var alphanumericMode: Bool = false
@@ -491,6 +630,7 @@ public final class KeyKeySession {
 
     public init(runtime: KeyKeyRuntime) {
         self.runtime = runtime
+        self.ownerRuntimeID = ObjectIdentifier(runtime)
         runtime.lock.lock()
         if runtime.rawRuntime != nil {
             self.rawSession = kk_session_create()
@@ -505,14 +645,37 @@ public final class KeyKeySession {
         runtime.lock.lock()
         runtime.sessions.remove(self)
         if let s = rawSession {
-            kk_session_destroy(s)
             rawSession = nil
+            kk_session_destroy(s)
         }
         runtime.lock.unlock()
     }
 
+    /// Returns the raw session only when this wrapper is still paired with the live runtime it
+    /// was created for. Callers must already hold `runtime.lock`.
+    private func validSessionLocked() -> OpaquePointer? {
+        guard ObjectIdentifier(runtime) == ownerRuntimeID, runtime.rawRuntime != nil else { return nil }
+        return rawSession
+    }
+
+    /// Called by `KeyKeyRuntime` under its lock on teardown: invalidates this wrapper and
+    /// destroys its session handle exactly once (later wrapper calls become no-ops).
+    fileprivate func invalidateOnRuntimeDestroyLocked() {
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        activated = false
+        shiftTapPending = false
+        shiftTapAccepted = false
+        if let s = rawSession {
+            rawSession = nil
+            kk_session_destroy(s)
+        }
+    }
+
     fileprivate var isBusyLocked: Bool {
-        guard let s = rawSession else { return false }
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        guard let s = validSessionLocked() else { return false }
         return kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0
     }
 
@@ -523,7 +686,7 @@ public final class KeyKeySession {
     public func activate() {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return }
         let selfBusy = isBusyLocked
         if !selfBusy {
             _ = runtime.checkAndReloadConfigIfAllSessionsIdleLocked()
@@ -537,7 +700,7 @@ public final class KeyKeySession {
     public func deactivate() {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime, activated else { return }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime, activated else { return }
         kk_session_deactivate(s, rt)
         activated = false
     }
@@ -545,7 +708,7 @@ public final class KeyKeySession {
     public func clearComposition() {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        if let s = rawSession {
+        if let s = validSessionLocked() {
             kk_session_clear(s)
         }
         shiftTapPending = false
@@ -557,7 +720,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
         shiftTapPending = false
         shiftTapAccepted = false
-        if let s = rawSession {
+        if let s = validSessionLocked() {
             kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
         }
     }
@@ -565,7 +728,7 @@ public final class KeyKeySession {
     public func resetPassThroughContext() {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        if let s = rawSession {
+        if let s = validSessionLocked() {
             kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
         }
     }
@@ -587,7 +750,7 @@ public final class KeyKeySession {
         }
         shiftTapPending = false
         shiftTapAccepted = false
-        if let s = rawSession {
+        if let s = validSessionLocked() {
             if value && (kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0) {
                 kk_session_clear(s)
             }
@@ -611,33 +774,37 @@ public final class KeyKeySession {
     public var isComposing: Bool {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession else { return false }
+        guard let s = validSessionLocked() else { return false }
         return kk_session_is_composing(s) != 0
     }
 
     public var isCandidateVisible: Bool {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession else { return false }
+        guard let s = validSessionLocked() else { return false }
         return kk_session_is_candidate_visible(s) != 0
     }
 
     public func flushResidueTextAndClear() -> String {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return "" }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return "" }
         let residue = kkConsumeBytesToString(kk_session_residue_text(s, rt))
         kk_session_clear(s)
         return residue
     }
 
     private func populateSnapshotLocked(handled: Bool) -> KeyKeyStepSnapshot {
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
         return KeyKeyStepSnapshot.decode(kk_session_snapshot(s, rt, handled ? 1 : 0))
     }
 
     private func dismissAssociatedIfAnyLocked() -> KeyKeyStepSnapshot? {
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return nil }
+        runtime.lock.lock()
+        defer { runtime.lock.unlock() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return nil }
         let dismissed = kk_session_dismiss_associated_if_any(s, rt)
         if dismissed.ptr != nil && dismissed.len > 0 {
             return KeyKeyStepSnapshot.decode(dismissed)
@@ -663,13 +830,14 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
+        guard validSessionLocked() != nil, runtime.rawRuntime != nil else { return res }
         let cfg = runtime.appearanceSettings
         if cfg.capsLockAlphanumeric {
             return res
         }
         shiftTapPending = false
         shiftTapAccepted = false
-        if let s = rawSession, let rt = runtime.rawRuntime,
+        if let s = validSessionLocked(), let rt = runtime.rawRuntime,
            (kk_session_is_composing(s) != 0 || kk_session_is_candidate_visible(s) != 0) {
             let useRawOnShift = fromShiftTap
                 && !alphanumericMode
@@ -691,7 +859,7 @@ public final class KeyKeySession {
             }
             kk_session_clear(s)
         }
-        if let s = rawSession {
+        if let s = validSessionLocked() {
             kk_session_note_passthrough_key(s, UInt32(KK_KEY_ESC), 0)
         }
         alphanumericMode.toggle()
@@ -715,6 +883,7 @@ public final class KeyKeySession {
     public func toggleFullWidthModeWithToast() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
+        guard validSessionLocked() != nil, runtime.rawRuntime != nil else { return KeyKeyStepSnapshot() }
         shiftTapPending = false
         shiftTapAccepted = false
         _ = dismissAssociatedIfAnyLocked()
@@ -735,6 +904,7 @@ public final class KeyKeySession {
     public func toggleSimplifiedChineseWithToast() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
+        guard validSessionLocked() != nil, runtime.rawRuntime != nil else { return KeyKeyStepSnapshot() }
         shiftTapPending = false
         shiftTapAccepted = false
         _ = dismissAssociatedIfAnyLocked()
@@ -756,6 +926,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
+        guard validSessionLocked() != nil, runtime.rawRuntime != nil else { return res }
         shiftTapPending = false
         shiftTapAccepted = false
         if isComposing || isCandidateVisible {
@@ -776,6 +947,7 @@ public final class KeyKeySession {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
         var res = KeyKeyStepSnapshot()
+        guard validSessionLocked() != nil, runtime.rawRuntime != nil else { return res }
         shiftTapPending = false
         shiftTapAccepted = false
         if isComposing || isCandidateVisible {
@@ -823,7 +995,7 @@ public final class KeyKeySession {
         defer { runtime.lock.unlock() }
 
         var res = KeyKeyStepSnapshot()
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return res }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return res }
         if !activated { activate() }
 
         let flags = input.modifierFlags
@@ -1062,7 +1234,7 @@ public final class KeyKeySession {
     public func handleOVKey(keyCode: UInt32, modifiers: UInt32, directText: String = "") -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
         if !activated { activate() }
 
         var mods = modifiers
@@ -1082,35 +1254,35 @@ public final class KeyKeySession {
     public func highlightCandidate(globalIndex: Int) -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime, globalIndex >= 0 else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime, globalIndex >= 0 else { return KeyKeyStepSnapshot() }
         return KeyKeyStepSnapshot.decode(kk_session_highlight_candidate(s, rt, globalIndex))
     }
 
     public func selectCandidate(pageLocalIndex: Int) -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime, pageLocalIndex >= 0 else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime, pageLocalIndex >= 0 else { return KeyKeyStepSnapshot() }
         return KeyKeyStepSnapshot.decode(kk_session_select_candidate(s, rt, pageLocalIndex))
     }
 
     public func changeCandidatePage(nextPage: Bool) -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
         return KeyKeyStepSnapshot.decode(kk_session_change_page(s, rt, nextPage ? 1 : 0))
     }
 
     public func cancelCandidates() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
         return KeyKeyStepSnapshot.decode(kk_session_cancel_candidates(s, rt))
     }
 
     public func commitDirectText(_ text: String) -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime, !text.isEmpty else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime, !text.isEmpty else { return KeyKeyStepSnapshot() }
         let raw = withUtf8Bytes(text) { tp, tl in
             kk_session_commit_direct(s, rt, tp, tl)
         }
@@ -1120,7 +1292,7 @@ public final class KeyKeySession {
     public func repeatLastCommittedText() -> KeyKeyStepSnapshot {
         runtime.lock.lock()
         defer { runtime.lock.unlock() }
-        guard let s = rawSession, let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
+        guard let s = validSessionLocked(), let rt = runtime.rawRuntime else { return KeyKeyStepSnapshot() }
         if !activated { activate() }
         return KeyKeyStepSnapshot.decode(kk_session_repeat_last_commit(s, rt))
     }

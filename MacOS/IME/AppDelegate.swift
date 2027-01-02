@@ -13,38 +13,50 @@ internal enum KeyKeyTISInputSources {
         Bundle.main.bundleIdentifier ?? "com.keithli.inputmethod.KeyKey"
     }
 
+    static var backend: KeyKeyTISBackend = KeyKeySystemTISBackend()
+    static var symbolLookup: KeyKeySymbolLookup = KeyKeySystemSymbolLookup()
+    static var pasteboardBackend: KeyKeyPasteboardBackend = KeyKeySystemPasteboardBackend()
+
     static func string(_ src: TISInputSource, _ key: CFString) -> String? {
-        guard let raw = TISGetInputSourceProperty(src, key) else { return nil }
-        return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+        return backend.propertyString(KeyKeyTISSourceHandle(src), key)
     }
 
     static func bool(_ src: TISInputSource, _ key: CFString) -> Bool {
-        guard let raw = TISGetInputSourceProperty(src, key) else { return false }
-        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue())
+        return backend.propertyBool(KeyKeyTISSourceHandle(src), key)
     }
 
     static func iconURL(_ src: TISInputSource) -> URL? {
-        guard let raw = TISGetInputSourceProperty(src, kTISPropertyIconImageURL) else { return nil }
-        return Unmanaged<CFURL>.fromOpaque(raw).takeUnretainedValue() as URL
+        return backend.propertyURL(KeyKeyTISSourceHandle(src), kTISPropertyIconImageURL)
     }
 
     /// Reads both `com.apple.inputsources` (`AppleEnabledThirdPartyInputSources`, macOS 14–27) and
     /// `com.apple.HIToolbox` (`AppleEnabledInputSources`, macOS 13 & first-party) to check whether
     /// the single-source `WithoutModes` bundle entry is present in the user's enabled input sources.
     static func isInEnabledInputSourcePrefs(targetBundleID: String = bundleID) -> Bool {
-        let domains: [(CFString, CFString)] = [
-            ("com.apple.inputsources" as CFString, "AppleEnabledThirdPartyInputSources" as CFString),
-            ("com.apple.HIToolbox" as CFString, "AppleEnabledInputSources" as CFString)
+        return isInEnabledInputSourcePrefs(targetBundleID: targetBundleID, backend: Self.backend)
+    }
+
+    static func isInEnabledInputSourcePrefs(
+        targetBundleID: String,
+        backend: KeyKeyTISBackend
+    ) -> Bool {
+        let domains: [(String, String)] = [
+            (KeyKeyTISPreferencesParser.inputsourcesDomain, KeyKeyTISPreferencesParser.thirdPartyKey),
+            (KeyKeyTISPreferencesParser.hitoolboxDomain, KeyKeyTISPreferencesParser.enabledInputSourcesKey)
         ]
         for (domain, key) in domains {
-            CFPreferencesAppSynchronize(domain)
-            if let raw = CFPreferencesCopyAppValue(key, domain),
-               let entries = raw as? [[String: Any]],
-               entries.contains(where: { entry in
-                   (entry["Bundle ID"] as? String) == targetBundleID
-                       && (entry["Input Mode"] as? String) == nil
-               }) {
+            let raw = backend.copyPreferenceValue(domain: domain, key: key)
+            let decision = KeyKeyTISPreferencesParser.parseEnabledEntries(raw, targetBundleID: targetBundleID)
+            switch decision {
+            case .enabled:
                 return true
+            case .disabled:
+                continue
+            case .malformed(let reason):
+                backend.diagnostics.record(
+                    "TIS preference domain \(domain).\(key) malformed (\(reason)); treating as not enabled"
+                )
+                continue
             }
         }
         return false
@@ -54,20 +66,38 @@ internal enum KeyKeyTISInputSources {
         preferredBundleURL: URL? = Bundle.main.bundleURL,
         includeAllInstalled: Bool = true
     ) -> [TISInputSource] {
+        return findSources(
+            preferredBundleURL: preferredBundleURL,
+            includeAllInstalled: includeAllInstalled,
+            backend: Self.backend
+        )
+    }
+
+    static func findSources(
+        preferredBundleURL: URL?,
+        includeAllInstalled: Bool,
+        backend: KeyKeyTISBackend
+    ) -> [TISInputSource] {
         let targetID = bundleID
         let prefPrefix = preferredBundleURL.map { $0.standardizedFileURL.path + "/" }
         var byKey: [String: (TISInputSource, Bool)] = [:]
         var order: [String] = []
 
         func appendMatches(_ filter: CFDictionary) {
-            guard let list = TISCreateInputSourceList(filter, includeAllInstalled)?.takeRetainedValue() as? [TISInputSource] else {
-                return
+            let outcome = backend.createInputSourceList(
+                filter: filter,
+                includeAllInstalled: includeAllInstalled
+            )
+            if let diagnostic = outcome.diagnostic {
+                backend.diagnostics.record(diagnostic)
             }
-            for src in list {
-                let sid = string(src, kTISPropertyInputSourceID) ?? ""
-                let stype = string(src, kTISPropertyInputSourceType) ?? ""
+            for src in outcome.sources {
+                let handle = KeyKeyTISSourceHandle(src)
+                let sid = backend.propertyString(handle, kTISPropertyInputSourceID) ?? ""
+                let stype = backend.propertyString(handle, kTISPropertyInputSourceType) ?? ""
                 let matchesBundle: Bool = {
-                    guard let pref = prefPrefix, let url = iconURL(src) else { return false }
+                    guard let pref = prefPrefix,
+                          let url = backend.propertyURL(handle, kTISPropertyIconImageURL) else { return false }
                     return url.standardizedFileURL.path.hasPrefix(pref)
                 }()
                 let key = "\(sid)|\(stype)"
@@ -92,33 +122,57 @@ internal enum KeyKeyTISInputSources {
     /// Returns the single selectable `com.keithli.inputmethod.KeyKey` input source
     /// (`kTISTypeKeyboardInputMethodWithoutModes`, `IsSelectCapable == true`).
     static func primarySource(preferredBundleURL: URL? = Bundle.main.bundleURL) -> TISInputSource? {
+        return primarySource(preferredBundleURL: preferredBundleURL, backend: Self.backend)
+    }
+
+    static func primarySource(
+        preferredBundleURL: URL?,
+        backend: KeyKeyTISBackend
+    ) -> TISInputSource? {
         let targetID = bundleID
         let withoutModes = kTISTypeKeyboardInputMethodWithoutModes as String
-        let sources = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: true)
+        let sources = findSources(
+            preferredBundleURL: preferredBundleURL,
+            includeAllInstalled: true,
+            backend: backend
+        )
+        func id(_ src: TISInputSource) -> String? {
+            return backend.propertyString(KeyKeyTISSourceHandle(src), kTISPropertyInputSourceID)
+        }
+        func type(_ src: TISInputSource) -> String? {
+            return backend.propertyString(KeyKeyTISSourceHandle(src), kTISPropertyInputSourceType)
+        }
+        func isSelectCapable(_ src: TISInputSource) -> Bool {
+            return backend.propertyBool(KeyKeyTISSourceHandle(src), kTISPropertyInputSourceIsSelectCapable)
+        }
         return sources.first(where: {
-            string($0, kTISPropertyInputSourceID) == targetID
-                && (string($0, kTISPropertyInputSourceType) ?? "") == withoutModes
-                && bool($0, kTISPropertyInputSourceIsSelectCapable)
+            id($0) == targetID
+                && (type($0) ?? "") == withoutModes
+                && isSelectCapable($0)
         }) ?? sources.first(where: {
-            string($0, kTISPropertyInputSourceID) == targetID
-                && bool($0, kTISPropertyInputSourceIsSelectCapable)
+            id($0) == targetID
+                && isSelectCapable($0)
         }) ?? sources.first(where: {
-            bool($0, kTISPropertyInputSourceIsSelectCapable)
+            isSelectCapable($0)
         }) ?? sources.first(where: {
-            string($0, kTISPropertyInputSourceID) == targetID
+            id($0) == targetID
         })
     }
 
     static func isSelected() -> Bool {
-        guard let src = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else {
+        return isSelected(backend: Self.backend)
+    }
+
+    static func isSelected(backend: KeyKeyTISBackend) -> Bool {
+        guard let src = backend.currentInputSource() else {
             return false
         }
         let targetID = bundleID
-        if let bid = string(src, kTISPropertyBundleID),
+        if let bid = backend.propertyString(src, kTISPropertyBundleID),
            bid == targetID || bid.hasPrefix(targetID + ".") {
             return true
         }
-        if let sid = string(src, kTISPropertyInputSourceID),
+        if let sid = backend.propertyString(src, kTISPropertyInputSourceID),
            sid == targetID || sid.hasPrefix(targetID + ".") {
             return true
         }
@@ -126,30 +180,38 @@ internal enum KeyKeyTISInputSources {
     }
 
     static func isEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        if isSelected() {
+        return isEnabled(preferredBundleURL: preferredBundleURL, backend: Self.backend)
+    }
+
+    static func isEnabled(preferredBundleURL: URL?, backend: KeyKeyTISBackend) -> Bool {
+        if isSelected(backend: backend) {
             return true
         }
-        guard isInEnabledInputSourcePrefs() else {
+        guard isInEnabledInputSourcePrefs(targetBundleID: bundleID, backend: backend) else {
             return false
         }
-        let activeInMenu = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
-            .contains {
-                bool($0, kTISPropertyInputSourceIsSelectCapable)
-                    && bool($0, kTISPropertyInputSourceIsEnabled)
-            }
+        let activeInMenu = findSources(
+            preferredBundleURL: preferredBundleURL,
+            includeAllInstalled: false,
+            backend: backend
+        ).contains {
+            let handle = KeyKeyTISSourceHandle($0)
+            return backend.propertyBool(handle, kTISPropertyInputSourceIsSelectCapable)
+                && backend.propertyBool(handle, kTISPropertyInputSourceIsEnabled)
+        }
         if activeInMenu {
             return true
         }
-        if let primary = primarySource(preferredBundleURL: preferredBundleURL) {
-            return bool(primary, kTISPropertyInputSourceIsSelectCapable)
-                && bool(primary, kTISPropertyInputSourceIsEnabled)
+        if let primary = primarySource(preferredBundleURL: preferredBundleURL, backend: backend) {
+            let handle = KeyKeyTISSourceHandle(primary)
+            return backend.propertyBool(handle, kTISPropertyInputSourceIsSelectCapable)
+                && backend.propertyBool(handle, kTISPropertyInputSourceIsEnabled)
         }
         return false
     }
 
     private static let uiOrderPasteboardName = "AppleInputSourcesInUIOrderPasteboard" as CFString
     private static let uiOrderFlavorType = "AppleInputSourcesInUIOrderFlavor" as CFString
-    private static let enabledPasteboardName = "AppleEnabledInputSourcesPasteboard" as CFString
     static let selectInputSourceNotificationName = NSNotification.Name("com.keithli.KeyKey.SelectInputSource")
 
     /// Reads `HIToolbox`'s session-wide `"AppleInputSourcesInUIOrderPasteboard"` to check
@@ -173,61 +235,41 @@ internal enum KeyKeyTISInputSources {
             var dataRef: CFData?
             guard PasteboardCopyItemFlavorData(pb, itemID, uiOrderFlavorType, &dataRef) == noErr,
                   let data = dataRef as Data?,
-                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-                  let entries = plist as? [[String: Any]] else {
+                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else {
                 continue
             }
-            if entries.contains(where: { entry in
-                (entry["Bundle ID"] as? String) == targetBundleID
-                    && (entry["Input Mode"] as? String) == nil
-            }) {
+            let decision = KeyKeyTISPreferencesParser.parseEnabledEntries(
+                plist,
+                targetBundleID: targetBundleID
+            )
+            switch decision {
+            case .enabled:
                 return true
+            case .malformed(let reason):
+                backend.diagnostics.record(
+                    "UI-order pasteboard entries malformed (\(reason)); treating as not present"
+                )
+                continue
+            case .disabled:
+                continue
             }
         }
         return false
     }
 
-    private static func clearPasteboard(named name: CFString) {
-        var pb: Pasteboard?
-        guard PasteboardCreate(name, &pb) == noErr, let pb = pb else {
-            return
-        }
-        _ = PasteboardSynchronize(pb)
-        _ = PasteboardClear(pb)
-        _ = PasteboardSynchronize(pb)
-    }
-
     @discardableResult
     private static func rebuildUIOrderPasteboardInProcess() -> Bool {
-        let path = "/System/Library/Frameworks/Carbon.framework/Frameworks/HIToolbox.framework/HIToolbox"
-        guard let handle = dlopen(path, RTLD_LAZY) else {
-            NSLog("[KeyKeyMac] HIToolbox dlopen failed; keeping existing input source pasteboards")
-            return false
-        }
-        defer { dlclose(handle) }
-        guard let copySym = dlsym(handle, "_TSMCopySelectableInputSourcesInUIOrder") else {
-            NSLog("[KeyKeyMac] _TSMCopySelectableInputSourcesInUIOrder unavailable; keeping existing input source pasteboards")
-            return false
-        }
-        clearPasteboard(named: enabledPasteboardName)
-        clearPasteboard(named: uiOrderPasteboardName)
-        if let invSym = dlsym(handle, "_InvalidateAllEnabledInputSourceState") {
-            typealias InvFn = @convention(c) () -> Void
-            let invFn = unsafeBitCast(invSym, to: InvFn.self)
-            invFn()
-        }
-        // Repopulate HIToolbox's IntlDataCache.le.kbdx and AppleEnabledInputSourcesPasteboard
-        // synchronously in-process before rebuilding AppleInputSourcesInUIOrderPasteboard.
-        _ = TISCreateInputSourceList(nil, false)?.takeRetainedValue()
-        typealias CopyFn = @convention(c) () -> Unmanaged<CFArray>?
-        let copyFn = unsafeBitCast(copySym, to: CopyFn.self)
-        _ = copyFn()?.takeRetainedValue()
-        return true
+        let rebuilder = KeyKeyHIToolboxPasteboardRebuilder(
+            lookup: symbolLookup,
+            pasteboard: pasteboardBackend,
+            diagnostics: backend.diagnostics
+        )
+        return rebuilder.rebuild().isAvailable
     }
 
     /// Heals stale session-wide `HIToolbox` `"AppleEnabledInputSourcesPasteboard"` and
-    /// `"AppleInputSourcesInUIOrderPasteboard"` entries (only after verifying `HIToolbox`
-    /// `_TSMCopySelectableInputSourcesInUIOrder` is resolvable so existing pasteboards are never
+    /// `"AppleInputSourcesInUIOrderPasteboard"` entries (only after the guarded HIToolbox
+    /// symbol probe confirms the rebuild symbol is resolvable so existing pasteboards are never
     /// wiped without a rebuild) and broadcasts both `'isin'` and `'isen'` invalidation
     /// notifications so already-running apps set `sEnabledInputSourcesInvalidated` and refresh
     /// `sKeyboardInputSourcesArray`.
@@ -235,7 +277,18 @@ internal enum KeyKeyTISInputSources {
     /// immediately once `KeyKey` is present in the UI-order pasteboard.
     @discardableResult
     static func synchronizeSessionUIOrderPasteboard(forceInstalledNotify: Bool) -> Bool {
-        let enabledInPrefs = isInEnabledInputSourcePrefs()
+        return synchronizeSessionUIOrderPasteboard(
+            forceInstalledNotify: forceInstalledNotify,
+            backend: Self.backend
+        )
+    }
+
+    @discardableResult
+    static func synchronizeSessionUIOrderPasteboard(
+        forceInstalledNotify: Bool,
+        backend: KeyKeyTISBackend
+    ) -> Bool {
+        let enabledInPrefs = isInEnabledInputSourcePrefs(targetBundleID: bundleID, backend: backend)
         let missingFromUIOrder = enabledInPrefs && !isInUIOrderPasteboard()
         if !forceInstalledNotify && !missingFromUIOrder {
             return false
@@ -276,17 +329,44 @@ internal enum KeyKeyTISInputSources {
 
     @discardableResult
     static func selectIfEnabled(preferredBundleURL: URL? = Bundle.main.bundleURL) -> Bool {
-        _ = synchronizeSessionUIOrderPasteboard(forceInstalledNotify: false)
-        guard isEnabled(preferredBundleURL: preferredBundleURL),
-              let primary = primarySource(preferredBundleURL: preferredBundleURL),
-              bool(primary, kTISPropertyInputSourceIsSelectCapable) else {
+        return selectIfEnabled(preferredBundleURL: preferredBundleURL, backend: Self.backend)
+    }
+
+    @discardableResult
+    static func selectIfEnabled(preferredBundleURL: URL?, backend: KeyKeyTISBackend) -> Bool {
+        _ = synchronizeSessionUIOrderPasteboard(forceInstalledNotify: false, backend: backend)
+        guard isEnabled(preferredBundleURL: preferredBundleURL, backend: backend),
+              let primary = primarySource(preferredBundleURL: preferredBundleURL, backend: backend) else {
             return false
         }
-        let ok = (TISSelectInputSource(primary) == noErr)
+        let handle = KeyKeyTISSourceHandle(primary)
+        guard backend.propertyBool(handle, kTISPropertyInputSourceIsSelectCapable) else {
+            backend.diagnostics.record("TISSelectInputSource skipped: primary source is not select-capable")
+            return false
+        }
+        let status = KeyKeyTISActionExecutor.select(handle, backend: backend)
+        let ok = status.isSuccess
         if ok {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.10))
         }
         return ok
+    }
+
+    static func registerInputSource(_ url: URL) -> KeyKeyTISStatus {
+        return KeyKeyTISActionExecutor.register(url: url, backend: Self.backend)
+    }
+
+    @discardableResult
+    static func disableInputSource(_ src: TISInputSource) -> KeyKeyTISStatus {
+        return disableInputSource(KeyKeyTISSourceHandle(src), backend: Self.backend)
+    }
+
+    @discardableResult
+    static func disableInputSource(
+        _ handle: KeyKeyTISSourceHandle,
+        backend: KeyKeyTISBackend
+    ) -> KeyKeyTISStatus {
+        return KeyKeyTISActionExecutor.disable(handle, backend: backend)
     }
 
     /// Registers the single-source `WithoutModes` bundle and requests enablement via
@@ -297,26 +377,46 @@ internal enum KeyKeyTISInputSources {
     static func registerAndRequestEnable(
         preferredBundleURL: URL = Bundle.main.bundleURL
     ) -> (regStatus: OSStatus, summary: String) {
-        let regStatus = TISRegisterInputSource(preferredBundleURL as CFURL)
-        let healedUIOrder = synchronizeSessionUIOrderPasteboard(forceInstalledNotify: true)
-        let activeInMenu = findSources(preferredBundleURL: preferredBundleURL, includeAllInstalled: false)
-            .contains {
-                bool($0, kTISPropertyInputSourceIsSelectCapable)
-                    && bool($0, kTISPropertyInputSourceIsEnabled)
-            }
-        if isSelected() || (isInEnabledInputSourcePrefs() && activeInMenu) {
+        return registerAndRequestEnable(preferredBundleURL: preferredBundleURL, backend: Self.backend)
+    }
+
+    static func registerAndRequestEnable(
+        preferredBundleURL: URL,
+        backend: KeyKeyTISBackend
+    ) -> (regStatus: OSStatus, summary: String) {
+        let regStatus = KeyKeyTISActionExecutor.register(url: preferredBundleURL, backend: backend).rawOSStatus
+        let healedUIOrder = synchronizeSessionUIOrderPasteboard(
+            forceInstalledNotify: true,
+            backend: backend
+        )
+        let activeInMenu = findSources(
+            preferredBundleURL: preferredBundleURL,
+            includeAllInstalled: false,
+            backend: backend
+        ).contains {
+            let handle = KeyKeyTISSourceHandle($0)
+            return backend.propertyBool(handle, kTISPropertyInputSourceIsSelectCapable)
+                && backend.propertyBool(handle, kTISPropertyInputSourceIsEnabled)
+        }
+        if isSelected(backend: backend)
+            || (isInEnabledInputSourcePrefs(targetBundleID: bundleID, backend: backend) && activeInMenu) {
             return (regStatus, healedUIOrder ? "already_enabled_rebuilt_uiorder" : "already_enabled")
         }
 
-        guard let primary = primarySource(preferredBundleURL: preferredBundleURL),
-              bool(primary, kTISPropertyInputSourceIsEnableCapable) else {
+        guard let primary = primarySource(preferredBundleURL: preferredBundleURL, backend: backend) else {
+            backend.diagnostics.record("No primary input source found for register/enable request")
+            return (regStatus, "no_enable_capable_source")
+        }
+        let handle = KeyKeyTISSourceHandle(primary)
+        guard backend.propertyBool(handle, kTISPropertyInputSourceIsEnableCapable) else {
+            backend.diagnostics.record("Primary input source is not enable-capable")
             return (regStatus, "no_enable_capable_source")
         }
 
-        let tid = string(primary, kTISPropertyInputSourceID) ?? bundleID
-        let st = TISEnableInputSource(primary)
+        let tid = backend.propertyString(handle, kTISPropertyInputSourceID) ?? bundleID
+        let st = KeyKeyTISActionExecutor.enable(handle, backend: backend)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-        return (regStatus, "requested(\(tid))=\(st == noErr ? "ok" : "err(\(st))")")
+        return (regStatus, "requested(\(tid))=\(st.isSuccess ? "ok" : "err(\(st.rawOSStatus))")")
     }
 }
 
@@ -327,6 +427,10 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
     public var runtime: KeyKeyRuntime?
     public var idleSession: KeyKeySession?
     public weak var activeController: KeyKeyInputController?
+
+    public var platformDiagnostics = KeyKeyPlatformDiagnostics()
+    public var workspaceOpener: KeyKeyWorkspaceOpening = KeyKeySystemWorkspaceOpener()
+    public var menuBadgeSupport = KeyKeyMenuBadgeSupport()
 
     public let candidatePanel = KeyKeyCandidatePanelController()
     public let floatingBar = KeyKeyFloatingBarController()
@@ -344,7 +448,7 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
         // Accessory policy allows non-activating NSPanel overlays (Floating Bar, Candidate Window,
         // Symbol Picker) without appearing in the Dock or claiming the main menu bar.
         NSApp.setActivationPolicy(.accessory)
-        _ = TISRegisterInputSource(Bundle.main.bundleURL as CFURL)
+        _ = KeyKeyTISInputSources.registerInputSource(Bundle.main.bundleURL)
         _ = KeyKeyTISInputSources.synchronizeSessionUIOrderPasteboard(forceInstalledNotify: false)
 
         let dataDir = KeyKeyPlistStore.resolveDataDir()
@@ -631,9 +735,11 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
             item.tag = tag
             item.representedObject = im.identifier
             item.state = (im.identifier == primary) ? .on : .off
-            if #available(macOS 14.0, *) {
-                item.badge = NSMenuItemBadge(string: KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName))
-            }
+            _ = menuBadgeSupport.applyBadge(
+                KeyKeyLocalization.inputMethodBadge(identifier: im.identifier, localizedName: im.localizedName),
+                to: item,
+                diagnostics: platformDiagnostics
+            )
             m.addItem(item)
         }
         KeyKeyInputController.recordMenuTagTables(imByTag: imTagMap)
@@ -800,9 +906,12 @@ public final class KeyKeyAppDelegate: NSObject, NSApplicationDelegate {
                 deliverImmediately: true
             )
         }
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, err in
-            if let err = err {
-                NSLog("[KeyKeyMac] Failed to open KeyKeyPreferences.app: %@", err.localizedDescription)
+        workspaceOpener.openApplication(at: appURL, configuration: config) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.platformDiagnostics.record(
+                    "Failed to open KeyKeyPreferences.app at \(appURL.path): \(error.localizedDescription). "
+                        + "Ensure KeyKeyPreferences.app is installed in Contents/SharedSupport."
+                )
             }
         }
     }

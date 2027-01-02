@@ -73,15 +73,56 @@ private func selectRunningInputSource() -> Int32 {
 
 // Entry point for KeyKey.app InputMethodKit server process (plus TIS installer CLI hooks)
 let cliArgs = CommandLine.arguments
-if let deployIdx = cliArgs.firstIndex(of: "--deploy-bundle") {
-    guard deployIdx + 2 < cliArgs.count else {
-        fputs("[KeyKey] Usage: KeyKey --deploy-bundle <staged_app> <target_app>\n", stderr)
+if cliArgs.contains("--deploy-bundle") {
+    var stagedPath: String?
+    var targetPath: String?
+    var expectedSigningRaw: String?
+    var argIndex = 1
+    while argIndex < cliArgs.count {
+        let arg = cliArgs[argIndex]
+        if arg == "--deploy-bundle" {
+            guard argIndex + 2 < cliArgs.count else {
+                fputs("[KeyKey] Usage: KeyKey --deploy-bundle <staged_app> <target_app> [--expect-signing <adhoc|developer-id|any>]\n", stderr)
+                exit(2)
+            }
+            stagedPath = cliArgs[argIndex + 1]
+            targetPath = cliArgs[argIndex + 2]
+            argIndex += 3
+        } else if arg == "--expect-signing" {
+            guard argIndex + 1 < cliArgs.count else {
+                fputs("[KeyKey] Usage: KeyKey --deploy-bundle <staged_app> <target_app> [--expect-signing <adhoc|developer-id|any>]\n", stderr)
+                exit(2)
+            }
+            expectedSigningRaw = cliArgs[argIndex + 1]
+            argIndex += 2
+        } else {
+            argIndex += 1
+        }
+    }
+    guard let staged = stagedPath, let target = targetPath else {
+        fputs("[KeyKey] Usage: KeyKey --deploy-bundle <staged_app> <target_app> [--expect-signing <adhoc|developer-id|any>]\n", stderr)
         exit(2)
+    }
+    let envSigningRaw = ProcessInfo.processInfo.environment["KEYKEY_EXPECT_SIGNING_CLASS"]
+    let effectiveSigningRaw = expectedSigningRaw ?? envSigningRaw
+    let expectedSigningClass: KeyKeyExpectedSigningClass
+    if let raw = effectiveSigningRaw,
+       !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        guard let parsed = KeyKeyExpectedSigningClass(cliValue: raw) else {
+            fputs("[KeyKey] Invalid expected signing class '\(raw)': expected adhoc, developer-id, or any\n", stderr)
+            exit(2)
+        }
+        expectedSigningClass = parsed
+    } else {
+        // Default matches local ad-hoc/unsigned development builds; signed release flows pass
+        // `developer-id` explicitly via CLI or KEYKEY_EXPECT_SIGNING_CLASS.
+        expectedSigningClass = .adHocOrUnsigned
     }
     do {
         try KeyKeyBundleDeployer.deployBundleAtomically(
-            stagedPath: cliArgs[deployIdx + 1],
-            targetPath: cliArgs[deployIdx + 2]
+            stagedPath: staged,
+            targetPath: target,
+            expectedSigningClass: expectedSigningClass
         )
         exit(0)
     } catch {
@@ -100,6 +141,19 @@ if cliArgs.contains("--unregister-input-source") {
 }
 
 autoreleasepool {
+    // Run bounded, non-destructive owner-only permission migration once early in normal app
+    // launch (after all CLI utility modes have returned), then prepare/tighten the phrase DB
+    // directory/sidecars. Failures and residuals are logged concisely (no secrets/contents) and
+    // never block or abort typing startup.
+    let userDataRoot = KeyKeyPlistStore.resolveUserConfigDir()
+    let permissionReport = KeyKeyUserDataPermissions.migrateUserDataTree(rootPath: userDataRoot)
+    NSLog("[KeyKey] User data permission migration: %@", KeyKeyUserDataPermissions.logSummary(for: permissionReport))
+    let dbPath = KeyKeyPlistStore.resolveUserPhraseDbPath(userDir: userDataRoot)
+    let sqliteReport = KeyKeyUserDataPermissions.tightenSQLiteArtifacts(dbPath: dbPath)
+    if !sqliteReport.isClean {
+        NSLog("[KeyKey] %@", KeyKeyUserDataPermissions.logSummary(for: sqliteReport))
+    }
+
     let app = NSApplication.shared
     let delegate = KeyKeyAppDelegate()
     app.delegate = delegate
